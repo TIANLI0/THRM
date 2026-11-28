@@ -32,6 +32,10 @@ in
     security.wrappers.thrm-rapl-helper = {
       source = "${cfg.package}/bin/thrm-rapl-helper";
       capabilities = "cap_dac_read_search+ep";
+      # NixOS 26.11 起 security.wrappers 的 owner/group 没有默认值，
+      # 必须显式设置，否则 rebuild 会报 "has no value defined"。
+      owner = "root";
+      group = "root";
     };
 
     # The package wrapper also probes this path, but setting it explicitly

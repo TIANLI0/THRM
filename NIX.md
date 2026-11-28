@@ -122,13 +122,17 @@ in
   security.wrappers.thrm-rapl-helper = {
     source = "${thrmPkg}/bin/thrm-rapl-helper";
     capabilities = "cap_dac_read_search+ep";
+    # NixOS 26.11+ 必填，否则 rebuild 报 owner "has no value defined"
+    owner = "root";
+    group = "root";
   };
   environment.sessionVariables.THRM_RAPL_HELPER =
     "/run/wrappers/bin/thrm-rapl-helper";
 }
 ```
 
-改完后需要你自己执行 `sudo nixos-rebuild switch`。udev 规则装上后需要重新插拔设备，或执行：
+`security.wrappers` 在 NixOS 26.11 起不再给 `owner`/`group` 默认值；手动写法必须
+显式写，module 已内置。改完后需要你自己执行 `sudo nixos-rebuild switch`。udev 规则装上后需要重新插拔设备，或执行：
 
 ```bash
 sudo udevadm control --reload-rules
