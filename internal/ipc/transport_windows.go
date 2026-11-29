@@ -3,6 +3,7 @@
 package ipc
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -40,11 +41,24 @@ func listenIPC() (net.Listener, string, error) {
 
 	addr := ipcEndpointFromName(activePipeName())
 	listener, err := winio.ListenPipe(addr, cfg)
+	// go-winio 以 FILE_FLAG_FIRST_PIPE_INSTANCE 创建首个实例：同名管道只要还有句柄没关
+	// （刚 Stop 的服务端连接由各自的 goroutine 异步关闭），就会返回 ERROR_ACCESS_DENIED。
+	// 重启服务时稍等旧实例释放；真被别的进程占着则在超时后照常报错。
+	for deadline := time.Now().Add(pipeReleaseWait); err != nil &&
+		errors.Is(err, windows.ERROR_ACCESS_DENIED) && time.Now().Before(deadline); {
+		time.Sleep(pipeReleasePoll)
+		listener, err = winio.ListenPipe(addr, cfg)
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("创建命名管道失败: %v", err)
 	}
 	return listener, addr, nil
 }
+
+const (
+	pipeReleaseWait = 2 * time.Second
+	pipeReleasePoll = 50 * time.Millisecond
+)
 
 func dialIPC(endpoint string, timeout time.Duration) (net.Conn, error) {
 	t := timeout
