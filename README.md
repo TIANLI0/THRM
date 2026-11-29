@@ -219,6 +219,14 @@ thrm
 
 系统需要 GTK 3、WebKit2GTK 4.1、hidapi 和 udev。使用 BS1 时还需要正常运行的 BlueZ 蓝牙服务。
 
+#### Nix / NixOS（社区维护）
+
+```bash
+nix run github:TIANLI0/THRM
+```
+
+NixOS 可导入 `nixosModules.default` 并设置 `programs.thrm.enable = true;`，会一并安装 udev 规则和 RAPL 权限。该包固定构建正式版 tag，更新可能略晚于正式发布，详见 [nix/README.md](nix/README.md)。
+
 > [!NOTE]
 > Linux 支持仍在持续完善。Windows 专属的 PawnIO、云母窗口材质、静默更新以及部分厂商硬件联动在 Linux 上不可用。
 
@@ -506,6 +514,7 @@ THRM/
 │   └── TempBridge/                 # C# 温度桥接程序
 ├── frontend/                       # Next.js 前端
 ├── scripts/                        # 安装、验证和设备脚本
+├── nix/                            # Nix Flake 打包（社区维护）
 ├── build/
 │   └── windows/installer/          # 安装程序（FluentSetup 的 fluentsetup.json）
 └── .github/workflows/              # CI、构建与发布

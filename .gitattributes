@@ -17,6 +17,8 @@ go.mod   text eol=lf
 go.sum   text eol=lf
 *.sh     text eol=lf
 PKGBUILD text eol=lf
+*.nix    text eol=lf
+flake.lock text eol=lf
 *.rules  text eol=lf
 # Written by `wails3 generate bindings` with LF; CI checks that it is up to date.
 frontend/bindings/** text eol=lf

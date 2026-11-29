@@ -5,6 +5,9 @@ on:
     paths-ignore:
       - 'ota/**'
       - '**/*.md'
+      - 'nix/**'
+      - 'flake.nix'
+      - 'flake.lock'
       - 'website/**'
       - 'docs/**'
       - '.github/ISSUE_TEMPLATE/**'
@@ -19,6 +22,9 @@ on:
     paths-ignore:
       - 'ota/**'
       - '**/*.md'
+      - 'nix/**'
+      - 'flake.nix'
+      - 'flake.lock'
       - 'website/**'
       - 'docs/**'
       - '.github/ISSUE_TEMPLATE/**'
