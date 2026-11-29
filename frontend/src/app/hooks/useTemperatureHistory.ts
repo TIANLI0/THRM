@@ -1,90 +1,37 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiService } from '../services/api';
-import {
-  appendHistoryPoint,
-  normalizeHistoryPoints,
-  type TemperatureHistoryPoint,
-} from '../lib/temperature-history';
+import { useEffect } from 'react';
 import { useAppStore } from '../store/app-store';
 
+/**
+ * 温度历史的读取入口。数据本身放在 store 里全应用共用一份：快照只在第一次有组件用到时
+ * 下载，之后由实时推送续上。原先每个用到它的组件各拉一份完整快照（24 小时约 1.7 万点），
+ * 切一次标签页就重新下载、解析、排序一遍。
+ *
+ * 核心历史关闭（或读取失败）时返回会话内采样，source 随之变为 'session'。
+ */
 export function useTemperatureHistory() {
-  const sessionHistoryPoints = useAppStore((state) => state.sessionHistoryPoints);
-  const [points, setPoints] = useState<TemperatureHistoryPoint[]>([]);
-  const [enabled, setEnabledState] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const enabledRef = useRef(enabled);
-  const sessionPointsRef = useRef(sessionHistoryPoints);
+  const enabled = useAppStore((state) => state.historyEnabled);
+  const points = useAppStore((state) => (state.historyEnabled ? state.historyPoints : state.sessionHistoryPoints));
+  const saving = useAppStore((state) => state.historySaving);
+  const retentionHours = useAppStore((state) => state.historyRetentionHours);
+  const setEnabled = useAppStore((state) => state.setTemperatureHistoryEnabled);
+  const setRetentionHours = useAppStore((state) => state.setTemperatureHistoryRetentionHours);
+  const reload = useAppStore((state) => state.loadTemperatureHistory);
+  const ensureLoaded = useAppStore((state) => state.ensureTemperatureHistoryLoaded);
 
   useEffect(() => {
-    enabledRef.current = enabled;
-  }, [enabled]);
-
-  useEffect(() => {
-    sessionPointsRef.current = sessionHistoryPoints;
-    if (!enabledRef.current) {
-      setPoints(sessionHistoryPoints);
-    }
-  }, [sessionHistoryPoints]);
-
-  const loadSnapshot = useCallback(async (activeGuard?: { active: boolean }) => {
-    try {
-      const payload = await apiService.getTemperatureHistory();
-      if (activeGuard && !activeGuard.active) {
-        return;
-      }
-
-      const nextEnabled = payload?.enabled !== false;
-      setEnabledState(nextEnabled);
-      setPoints(nextEnabled
-        ? normalizeHistoryPoints((payload?.points || []) as TemperatureHistoryPoint[])
-        : sessionPointsRef.current);
-    } catch {
-      if (activeGuard && !activeGuard.active) {
-        return;
-      }
-
-      setEnabledState(false);
-      setPoints(sessionPointsRef.current);
-    }
-  }, []);
-
-  useEffect(() => {
-    const activeGuard = { active: true };
-    void loadSnapshot(activeGuard);
-    return () => {
-      activeGuard.active = false;
-    };
-  }, [loadSnapshot]);
-
-  useEffect(() => {
-    return apiService.onTemperatureHistoryUpdate((point) => {
-      if (!enabledRef.current) {
-        return;
-      }
-      setPoints((prev) => appendHistoryPoint(prev, point as TemperatureHistoryPoint));
-    });
-  }, []);
-
-  const setEnabled = useCallback(async (nextEnabled: boolean) => {
-    setSaving(true);
-    try {
-      await apiService.setTemperatureHistoryEnabled(nextEnabled);
-      await loadSnapshot();
-    } catch (error) {
-      console.error('设置温度历史失败:', error);
-    } finally {
-      setSaving(false);
-    }
-  }, [loadSnapshot]);
+    ensureLoaded();
+  }, [ensureLoaded]);
 
   return {
     points,
     enabled,
     saving,
+    retentionHours,
     setEnabled,
+    setRetentionHours,
     source: enabled ? 'core' as const : 'session' as const,
-    reload: loadSnapshot,
+    reload,
   };
 }

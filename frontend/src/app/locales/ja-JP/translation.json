@@ -1,4 +1,35 @@
 {
+  "firmwareUpdate": {
+    "rowTitle": "ファームウェア更新",
+    "rowDescription": "公式またはカスタムファームを書き込み（ダウンロードモードが必要）",
+    "rowAction": "開く",
+    "title": "ファームウェア更新",
+    "subtitle": "最新の公式ファームまたはカスタムファームを書き込みます",
+    "unsupported": "ファームウェア書き込みは現在 Windows のみ対応です。",
+    "unknownDevice": "不明なデバイス",
+    "ispReady": "ダウンロードモード中",
+    "ispWaiting": "ダウンロードモード待機中",
+    "driverOk": "ドライバー準備完了",
+    "driverMissing": "ドライバーが必要",
+    "enterDownloadMode": "デバイスをダウンロードモードにしてください：ボタンを押しながら USB を接続します。",
+    "installDriver": "ドライバーをインストール",
+    "uninstallDriver": "ドライバーをアンインストール",
+    "driverInstalled": "ドライバーをインストールしました",
+    "driverUninstalled": "ドライバーをアンインストールしました",
+    "checkOfficial": "公式更新を確認",
+    "pickLocal": "ローカルファイルを選択",
+    "official": "公式",
+    "custom": "THRM カスタム",
+    "currentFirmware": "現在のファーム",
+    "noFirmware": "利用可能なファームがありません",
+    "flashNow": "書き込み",
+    "flashing": "書き込み中…",
+    "writing": "書き込み",
+    "verifying": "検証",
+    "flashSuccess": "書き込み完了、デバイスをリセットしました",
+    "flashFailed": "書き込み失敗",
+    "footer": "OS 標準の WinUSB を使用（管理者承認は一度のみ）。本画面またはデバイスマネージャーでいつでもアンインストールできます。失敗時は再度ダウンロードモードで再試行してください。"
+  },
   "connectionRecovery": {
     "title": "接続ガイド",
     "temperatureTitle": "温度監視の復旧が必要です",
@@ -30,10 +61,11 @@
     "languages": {
       "zh-CN": "簡体字中国語",
       "en-US": "英語",
-      "ja-JP": "日本語"
+      "ja-JP": "日本語",
+      "ko-KR": "韓国語"
     },
     "actions": {
-      "apply": "インポート",
+      "apply": "適用",
       "back": "戻る",
       "cancel": "キャンセル",
       "close": "閉じる",
@@ -42,7 +74,7 @@
       "delete": "削除",
       "done": "完了",
       "export": "エクスポート",
-      "import": "適用",
+      "import": "インポート",
       "refresh": "更新",
       "retry": "再試行",
       "save": "保存"
@@ -93,7 +125,7 @@
   },
   "store": {
     "bridgeWarning": {
-      "default": "CPU/GPU 温度の取得に失敗しました。温度モニタリングの初期化を試してください。CPU 温度が表示されないままの場合は、PawnIO をインストールまたはアップデートするか、他のハードウェアモニタリングソフトを終了してください。"
+      "default": "CPU/GPU 温度の取得に失敗しました。CPU 温度は PawnIO ドライバー経由で取得します。「PawnIO を再インストール」をクリックしてから THRM を再起動してください。それでも解決しない場合は、他のハードウェアモニタリングソフトを終了して再試行してください。"
     },
     "coreService": {
       "unavailable": "Core サービスを利用できません。THRM Core.exe がセキュリティソフトに隔離されていないか確認するか、Core を復元/再インストールしてから再試行してください。",
@@ -128,8 +160,13 @@
       "good": "良好"
     },
     "tempGauge": {
-      "loading": "読み込み中…",
-      "monitoringDisabled": "監視オフ"
+      "loading": "読み込み中…"
+    },
+    "gpuAbsent": {
+      "hint": "GPU 温度が見つかりません",
+      "action": "GPU 監視をオフ",
+      "actionTooltip": "温度センサーを備えたグラフィックスカードが見つかりませんでした。dGPU を搭載していない、または内蔵 GPU が温度を報告しない PC では GPU 監視をオフにできます。制御は CPU 温度のみを使用し、ホーム画面のこのカードも表示しなくなります。",
+      "disabledHint": "ホーム画面の GPU カードを非表示にしました。元に戻すには「設定 → ファン制御 → GPU 基準」で「監視」をオンにしてください。"
     },
     "fan": {
       "targetSummary": "目標 {{target}} · {{gear}}"
@@ -179,6 +216,7 @@
     },
     "maxRpmHint": {
       "bs1": "BS1 はオーバークロックギアで最大 3000 RPM まで対応しています。",
+      "max5000": "カスタム回転数の上限は 5000 RPM です。",
       "max4000": "オーバークロックギアにより上限が解放されています。最高 4000 RPM まで対応しています。",
       "max3300": "現在はストロングギア、最大 3300 RPM まで対応しています。PD 27W 以上の充電器を使用して上限を解放できます。",
       "max2760": "現在はスタンダードギア、最大 2760 RPM まで対応しています。PD 27W 以上の充電器を使用して上限を解放できます。",
@@ -200,7 +238,8 @@
       "cpuTemperature": "CPU 温度",
       "gpuTemperature": "GPU 温度",
       "fanRpm": "ファン回転数",
-      "laptopFan": "本体ファン回転数"
+      "laptopFan": "本体ファン回転数",
+      "laptopFanTooltip": "ノートPC内蔵ファンの回転数です"
     },
     "disconnected": {
       "title": "デバイスが接続されていません",
@@ -211,9 +250,12 @@
       "stateLine": "ブリッジ状態: {{state}}",
       "ownsProcess": "現在のインスタンスがプロセスを所有しています",
       "sharedProcess": "現在のインスタンスは共有プロセスを再利用しています",
+      "transportLine": "通信方式: {{transport}}",
       "pipeLine": "名前付きパイプ: {{pipe}}",
       "diagnosticsLine": "診断情報: {{message}}",
-      "reinitialize": "温度モニタリングを初期化"
+      "reinitialize": "温度モニタリングを初期化",
+      "reinstallPawnIo": "PawnIO を再インストール",
+      "reinstallPawnIoRunning": "PawnIO を再インストール中…"
     },
     "controlProtection": "制御と保護",
     "stats": {
@@ -224,12 +266,31 @@
       "tempStatus": "温度状態",
       "cpuPower": "CPU 消費電力",
       "gpuPower": "GPU 消費電力"
+    },
+    "layout": {
+      "moveEarlier": "一つ前へ",
+      "moveLater": "一つ後へ",
+      "moveFirst": "先頭へ",
+      "moveLast": "末尾へ",
+      "reset": "既定の順序に戻す",
+      "cards": {
+        "hero": "デバイス概要",
+        "cpu": "CPU 温度",
+        "gpu": "GPU 温度",
+        "fan": "ファン回転数",
+        "runtime": "動作詳細",
+        "curve": "ファンカーブ",
+        "history": "温度履歴"
+      },
+      "startSorting": "ドラッグで並べ替え",
+      "stopSorting": "完了",
+      "sortingHint": "カードをドラッグして並べ替え（Esc で終了）"
     }
   },
   "manualGear": {
     "gears": {
       "quiet": "サイレント",
-      "standard": "スタンダート",
+      "standard": "スタンダード",
       "strong": "ストロング",
       "overclock": "オーバークロック"
     },
@@ -251,17 +312,38 @@
     "title": "{{name}} について",
     "description": "{{name}} は FlyDigi 高密度エアフロー式ノート PC クーラーシリーズ用のサードパーティ製ドライバー兼制御ツールです。",
     "images": {
-      "logoAlt": "{{name}} ロゴ",
       "wordmarkAlt": "{{name}} ワードマーク",
       "avatarAlt": "Tianli アバター",
       "supportQrAlt": "{{label}} QR コード"
     },
+    "specs": {
+      "license": "オープンソースライセンス",
+      "platform": "対応 OS",
+      "models": "対応デバイスシリーズ"
+    },
     "version": {
       "current": "現在 {{version}}",
       "latest": "最新 {{version}}",
+      "deviceFirmware": "現在のデバイスファームウェア",
+      "firmwareReading": "読み取り中…",
+      "firmwareReadFailed": "ファームウェアバージョンの読み取りに失敗しました",
+      "firmwareRetry": "再試行",
+      "firmwareUnsupported": "このデバイスはファームウェアバージョンの読み取りに対応していません",
+      "firmwareDisconnected": "デバイス未接続",
+      "copyFirmwareTooltip": "クリックしてファームウェアバージョンをコピー",
+      "deviceIdentifier": "デバイス ID：{{id}}",
+      "deviceIdentifierLabel": "デバイス ID",
+      "deviceCpu": "デバイス MCU：{{model}}",
+      "deviceCpuUnknown": "ファームウェアから識別できません",
+      "hidRelease": "HID バージョンフィールド：{{value}}",
+      "noDevice": "未接続",
+      "copyTooltip": "クリックしてバージョンをコピー",
+      "copied": "コピーしました：{{version}}",
+      "copyFailed": "コピーに失敗しました",
       "checkingShort": "確認中…",
       "checkingButton": "確認中",
       "checkUpdate": "アップデートを確認",
+      "checkUpdateSubtitle": "最新バージョン情報を取得",
       "channelStable": "安定版",
       "channelPrerelease": "プレリリース",
       "prereleaseBadge": "Pre-release",
@@ -287,7 +369,11 @@
       "floatDoneHint": "本アプリは自動的に終了してインストールされます。ステータスウィンドウに進行状況が表示され、完了後に新しいバージョンが再起動します。",
       "updaterWindowTitle": "THRM を更新しています",
       "updaterWindowBody": "新しいバージョンを自動でインストールしています。このウィンドウを閉じないでください",
-      "updaterWindowRestarting": "更新が完了しました。アプリを再起動しています"
+      "updaterWindowRestarting": "更新が完了しました。アプリを再起動しています",
+      "changelogTitle": "更新履歴",
+      "changelogTitleWithVersion": "更新履歴 · {{version}}",
+      "viewChangelog": "更新履歴を見る",
+      "viewChangelogWithVersion": "{{version}} の更新履歴を見る"
     },
     "contact": {
       "title": "開発者と連絡先",
@@ -295,6 +381,7 @@
       "email": "メール",
       "feedbackGroup": "フィードバック",
       "feedbackGroupEntry": "QQ グループ",
+      "website": "公式サイト",
       "repository": "Open Source リポジトリ",
       "repositoryPlatform": "GitHub"
     },
@@ -336,6 +423,21 @@
       "authorBadge": "作者",
       "anonymous": "匿名",
       "thanks": "いつもご支援ありがとうございます。皆さまのおかげで THRM はより良くなります ❤"
+    },
+    "openSource": {
+      "title": "オープンソースライセンス表示",
+      "description": "THRM は MIT ライセンスで公開されています。本ソフトウェアの配布物には以下のオープンソースコンポーネントが含まれ、それぞれ元のライセンス条件に従って配布されています。ライセンス全文と著作権表示は各プロジェクトのリポジトリをご確認ください。",
+      "appLicense": "THRM 本体は MIT ライセンスです",
+      "count": "全 {{total}} 件",
+      "viewSource": "本プロジェクトのソースを見る",
+      "mplNotice": "LibreHardwareMonitorLib は MPL-2.0 ライセンスであり、本ソフトウェアでは未改変のバイナリとして利用しています。ソースコードは上記リポジトリから入手できます。",
+      "groups": {
+        "framework": "アプリケーション基盤とランタイム",
+        "frontend": "UI・フロントエンドライブラリ",
+        "device": "デバイス・システム連携",
+        "backend": "バックエンドライブラリ",
+        "fonts": "フォント"
+      }
     }
   },
   "fanCurve": {
@@ -403,13 +505,7 @@
           "label": "サイレント優先",
           "description": "RPM の低下のみを許可し、学習カーブによる不要な加速をできるだけを防ぎます。"
         }
-      },
-      "predictiveTitle": "消費電力予測フィードフォワード",
-      "predictiveDescription": "CPU/GPU の消費電力の急増と温度上昇トレンドに基づき、実測温度がカーブ点を越える前に先行して回転数を上げます。適応学習とは独立しています。",
-      "laptopGuardTitle": "本体ファン連動スローダウン",
-      "laptopGuardDescription": "本体の CPU/GPU ファンが直近ピークに近い間はクーラーの減速幅を制限し、急な温度低下→急減速→温度再上昇という振動を防ぎます。",
-      "laptopGuardToggleAria": "本体ファン連動スローダウンの切り替え",
-      "predictiveToggleAria": "消費電力予測フィードフォワードの切り替え"
+      }
     },
     "noiseTest": {
       "title": "ファン騒音テスト",
@@ -448,12 +544,10 @@
         "kneeTitle": "騒音の変化点",
         "kneeValue": "約 {{rpm}} RPM から騒音が急増します",
         "noKnee": "明確な変化点は検出されませんでした",
-        "resonance": "{{rpm}} RPM 付近に共振ピークを検出しました（トレンドより {{db}} dB 高い）。{{min}}-{{max}} RPM の回避範囲の設定をおすすめします。",
+        "resonance": "{{rpm}} RPM 付近に共振ピークを検出しました（トレンドより {{db}} dB 高い）。カーブでこの回転数付近を避けることを検討してください。",
         "lowConfidence": "騒音の変化が小さすぎて信頼できる測定になりませんでした。マイクをクーラーに近づけ、静かな環境で再テストしてください。この結果の保存はおすすめしません。",
         "applyProfile": "騒音プロファイルを適応学習に保存",
         "profileApplied": "騒音プロファイルを保存しました",
-        "applyAvoidance": "回避範囲 {{min}}-{{max}} RPM を設定",
-        "avoidanceApplied": "回避範囲を設定しました",
         "retest": "再テスト",
         "close": "完了"
       },
@@ -465,32 +559,8 @@
         "failed": "騒音テストに失敗しました",
         "restoreFailed": "ファン設定の復元に失敗しました。回転数モードを手動で確認してください",
         "profileSaved": "騒音プロファイルを保存しました。適応学習は実測騒音を参照して静音化します",
-        "avoidanceSaved": "回避範囲 {{min}}-{{max}} RPM を有効にしました",
         "applyFailed": "保存に失敗しました"
       }
-    },
-    "avoidance": {
-      "title": "共振回転数の回避",
-      "badge": "有効",
-      "description": "スマート制御で計算した目標 RPM がノイズの出やすい回転域に入った場合、その範囲外へ自動で逃がして軸音を抑えます。",
-      "toggleAria": "共振回転数回避を切り替える",
-      "minTitle": "開始 RPM",
-      "minDescription": "ノイズが出やすい回転域の下限です。",
-      "maxTitle": "終了 RPM",
-      "maxDescription": "ノイズが出やすい回転域の上限です。",
-      "marginTitle": "回避余白",
-      "marginDescription": "範囲外へ逃がすときに追加する RPM 余白です。",
-      "bypassTitle": "高温時のバイパス",
-      "bypassDescription": "この温度以上では回避を一時的に無視し、冷却を優先します。",
-      "summary": "{{min}} - {{max}} RPM を回避、余白 {{margin}} RPM",
-      "activeHint": "現在の目標 {{rpm}} RPM は敏感な回転域にあり、自動回避されます",
-      "autoOnlyHint": "スマート制御モードでのみ有効です",
-      "revealButton": "調整",
-      "hiddenHint": "この機能は既定で非表示です。これらは汎用の初期値で、お使いのデバイスに合わせて実測しながら調整する必要があります。要件が不明な場合は有効にしないでください。",
-      "confirmTitle": "避騒音回転数レンジの調整を有効化",
-      "confirmBody1": "以下のパラメーターはすべて汎用の初期値です。デバイスの実測ノイズに合わせて調整して初めて意味を持ちます。",
-      "confirmBody2": "要件が不明な場合は、通常の冷却に影響しないよう有効にしないでください。",
-      "confirmAccept": "了解しました。設定を表示"
     },
     "schedule": {
       "title": "時間帯別カーブ",
@@ -527,7 +597,7 @@
     },
     "history": {
       "detailsTitle": "温度とファン履歴の詳細",
-      "detailsDescription": "カーブタブでは直近 1 時間の温度、消費電力、ファン履歴を保持し、現在のカーブと負荷変化を比較できます。",
+      "detailsDescription": "カーブタブでは設定可能な期間（既定 1 時間）の温度、消費電力、ファン履歴を保持し、現在のカーブと負荷変化を比較できます。",
       "saving": "保存中",
       "backgroundRecording": "バックグラウンド記録",
       "emptyEnabled": "バックグラウンド記録は有効です。さらなる温度とファンのサンプルを待っています。",
@@ -537,6 +607,20 @@
       "zoomHint": "グラフ上をドラッグして時間範囲を選択",
       "powerTrend": "消費電力の推移",
       "waitingMoreSamples": "サンプルを 1 件記録しました。推移グラフを表示するにはさらなるデータが必要です。",
+      "retention": {
+        "label": "保持",
+        "hours": "{{count}} 時間"
+      },
+      "timeline": {
+        "deviceConnected": "デバイス接続",
+        "deviceDisconnected": "デバイス切断",
+        "smartControlOn": "スマート制御 オン",
+        "smartControlOff": "スマート制御 オフ",
+        "curveSwitched": "ファンカーブ切替",
+        "resumeFromSleep": "スリープから復帰",
+        "systemSuspended": "システムがスリープ",
+        "coreStarted": "コアサービス起動"
+      },
       "series": {
         "cpu": "CPU",
         "gpu": "GPU",
@@ -566,7 +650,8 @@
         "noCpuPower": "CPU 消費電力データなし",
         "noGpuPower": "GPU 消費電力データなし",
         "noFanData": "ファン RPMデータなし"
-      }
+      },
+      "recordingGap": "記録の中断"
     },
     "profiles": {
       "title": "カーブプロファイル",
@@ -634,6 +719,91 @@
       "learningReset": "学習オフセットをリセットしました",
       "learningResetDescription": "ファンカーブは設定値にしたがって動作します",
       "resetFailed": "リセットに失敗しました"
+    },
+    "benefit": {
+      "title": "冷却効果の実測",
+      "entryDescription": "このクーラーが回転数ごとに実際に何をもたらすかを実測します。何度下がるか、何ワット多く出せるか、どの部品が最も恩恵を受けるか。学習モードとは独立しています。",
+      "entryButton": "実測を開始",
+      "entryBadge": "{{span}} RPM → {{effect}}",
+      "description": "同一の負荷のもとで回転数を段階的に固定し、温度が落ち着いてから採取します。そうして初めて差分をクーラーの効果として帰属できます。",
+      "intro": "テストではクーラーを {{steps}} 段階の回転数に順に固定し、各段で温度が安定してから採取します。全体で約 {{minutes}} 分です。先に持続的で安定した負荷（ゲーム、レンダリング、ストレステスト）をかけ、テスト中は変えずに維持してください。途中で止めると結果は意味を失います。",
+      "loadCheckTitle": "負荷チェック",
+      "loadReady": "負荷は準備できています。開始できます。",
+      "loadWaiting": "現在の消費電力が低すぎます。まず {{min}}W 以上の持続負荷をかけてください。さもないとどの回転数でも同じ温度になり、差が測れません。",
+      "currentLoad": "現在の消費電力",
+      "loadLabelTitle": "負荷メモ（任意）",
+      "loadLabelDescription": "何を実行していたかを記録しておくと後で参照できます。異なる負荷の結果同士は直接比較できません。",
+      "loadLabelPlaceholder": "例: サイバーパンク2077 高画質",
+      "start": "テスト開始",
+      "retest": "再テスト",
+      "stop": "テスト中止",
+      "clear": "レポートを削除",
+      "runningStep": "{{index}}/{{total}} 段目 · {{rpm}} RPM",
+      "phaseSettling": "安定待ち",
+      "phaseSampling": "採取中",
+      "settlingHint": "{{seconds}} 秒経過、温度変動 {{range}}°C。熱慣性には時間がかかります。温度のドリフトが止まってから採取を始めます。",
+      "samplingHint": "この回転数での定常温度と消費電力を採取しています。",
+      "keepLoadHint": "負荷は変えずに維持してください。ゲームを閉じたり他のアプリに切り替えたりしないでください。テスト終了後、ファンは元の制御方式に自動で戻ります。",
+      "sweetSpotMark": "スイートスポット",
+      "series": {
+        "temp": "温度",
+        "power": "総消費電力",
+        "laptopFan": "本体ファン",
+        "cpu": "CPU 温度",
+        "gpu": "GPU 温度"
+      },
+      "verdictTitle": "結論",
+      "regime": {
+        "thermal": "温度リミット",
+        "power": "電力リミット",
+        "mixed": "低温と性能の両立",
+        "inconclusive": "明確な効果は測定されず"
+      },
+      "regimeHint": {
+        "thermal": "温度が上限に張り付いており、追加の回転数はより高い持続電力に変わっています。効果は「低温」ではなく「性能」として現れます。",
+        "power": "消費電力は一定で、追加の回転数がすべて温度低下に変わっています。効果は温度と部品寿命として現れます。",
+        "mixed": "温度が下がると同時に消費電力も上がりました。この負荷ではクーラーが「より涼しく」かつ「より速く」の両方をもたらしています。",
+        "inconclusive": "温度も消費電力も有意に変化しませんでした。負荷が軽すぎるか、この機体に冷却のボトルネックがないか、クーラーが密着していない可能性があります。"
+      },
+      "underLoad": "テスト負荷: {{label}}",
+      "stats": {
+        "temp": "温度変化",
+        "power": "電力変化",
+        "laptopFan": "本体ファン",
+        "sweetSpot": "騒音スイートスポット",
+        "knee": "効果の変曲点"
+      },
+      "perKilo": "1000 RPM あたりに換算すると: 温度 {{temp}}°C、消費電力 {{power}}W。",
+      "warningsTitle": "この結果には信頼性の問題があります",
+      "warnings": {
+        "loadUnstable": "段階間で消費電力の差が大きすぎます。テスト中に負荷が変わったということです。温度差に負荷の差が混ざっており、クーラーの効果として帰属できません。",
+        "loadTooLight": "全体を通して負荷が軽すぎ、差を測定できませんでした。持続的な高負荷で再測定してください。",
+        "notSettled": "採取時点でまだ温度がドリフトしていた段階があります。その読み値は真の定常値からずれています。",
+        "rpmUnreachable": "ファンが一部の目標回転数に到達できず、高回転側は実際には測定されていません。",
+        "fewSteps": "有効な段階が少なすぎて傾向を読み取れません。"
+      },
+      "sensorsTitle": "部品ごとの温度変化",
+      "sensorsDescription": "最低段から最高段への変化です。全体平均では GPU ホットスポットの 12°C 低下と CPU の 2°C 低下が意味のない中間値に潰れてしまうため、個別に列挙しています。行をクリックすると上の温度グラフで比較できます。",
+      "measuredAt": "測定日時 {{date}}",
+      "errors": {
+        "idle": "現在の消費電力は {{watts}}W で、{{min}}W を下回っています。持続負荷をかけてから開始してください。",
+        "noPower": "CPU/GPU の消費電力を読み取れないため、冷却効果テストを実行できません。",
+        "failed": "テストに失敗しました: {{message}}",
+        "restore": "元のファン制御方式への復帰に失敗しました。ファン設定を確認してください。",
+        "disconnected": "デバイスが接続されていないため、テストを開始できません。"
+      },
+      "sensorsCount": "センサー {{count}} 件",
+      "chartTemp": "温度 — 回転数",
+      "chartPower": "総消費電力 — 回転数",
+      "chartLaptopFan": "本体ファン — 回転数",
+      "sensorLimit": "同時に比較できるセンサーは最大 {{count}} 件です。まず 1 つ解除してください",
+      "noSeriesSelected": "センサーが選択されていません。下の一覧から選ぶと比較に追加されます。",
+      "export": "txt 出力",
+      "exportDone": "{{path}} に出力しました",
+      "exportFailed": "出力に失敗しました: {{message}}",
+      "exportHint": "各段階の生センサー値と判定根拠を含むプレーンテキストとして出力します。ファイルをそのまま AI に渡して、この機体をどう設定すべきか、より高い回転数に上げる価値があるかを尋ねられます。",
+      "phaseSpinning": "回転数の安定待ち",
+      "spinningHint": "クーラーが目標回転数で安定するのを待っています（現在 {{rpm}} RPM）。ファンが上昇している間の温度低下はこの段階の定常状態ではないため、先に回転数を合わせます。"
     }
   },
   "controlPanel": {
@@ -655,10 +825,30 @@
       "effectMode": "ライティング効果",
       "animationSpeed": "アニメーション速度",
       "brightness": "明るさ",
-      "smartTempWarning": "スマート制御モードではデバイスがライティング効果を自動制御するため、カラーと明るさの調整はできません。",
+      "smartTempWarning": "スマート温度連動はファームウェア内蔵アニメーションを使い、PC の最高温度で切り替えます。温度帯と各帯で使うアニメーションは変更できますが、LED ごとの色と明るさはファームウェアが決定します。",
       "colorLabel": "カラー {{index}}",
       "applyHintConnected": "適用後すぐに反映されます",
-      "applyHintDisconnected": "次回接続時に自動適用されます"
+      "applyHintDisconnected": "次回接続時に自動適用されます",
+      "smartTemp": {
+        "bandsTitle": "温度帯",
+        "liveTemp": "現在 {{temp}}°C",
+        "noTemp": "温度の読み取りなし",
+        "fromZero": "開始",
+        "rangeUpTo": "– {{temp}}°C",
+        "rangeAndAbove": "以上",
+        "addBand": "温度帯を追加",
+        "removeBand": "この温度帯を削除",
+        "hysteresis": "切替ヒステリシス",
+        "presetHint": "内蔵アニメーションは白いハイライトがライトバーを走る流光です。高温側のプリセットほど速く流れます。切り替えは実行時の状態だけを変え、デバイスのフラッシュには書き込みません。",
+        "preset1": "内蔵 1 · 緑の流光（遅）",
+        "preset2": "内蔵 2 · 黄の流光（中）",
+        "preset3": "内蔵 3 · 赤の流光（速）",
+        "preset4": "内蔵 4 · 赤の点灯",
+        "preset5": "内蔵 5 · 3 フレームの流光",
+        "dependsOnRuntimeProfile": "このプリセットの色テーブルはデバイスのランタイムプロファイル値（コマンド 0x09）で決まります。1 なら赤→ピンク、それ以外は青地に白の流光です"
+      },
+      "previewLabel": "ライトバー プレビュー",
+      "previewHint": "ファームウェアと同じ補間で再現"
     },
     "fan": {
       "sectionTitle": "ファン制御",
@@ -683,7 +873,7 @@
       "gpuMonitoringToggleAria": "GPU 温度監視の切り替え",
       "gpuMonitoringDisabledToast": "GPU 温度監視を無効にしました",
       "gpuMonitoringEnabledToast": "GPU 温度監視を再開しました",
-      "gpuMonitoringDisabledHint": "GPU センサーをポーリングしないため（ハイブリッド GPU 構成で dGPU の常時ウェイクを防止）、制御基準は CPU 温度のみを使用します。",
+      "gpuMonitoringDisabledHint": "GPU センサーをポーリングしないため（ハイブリッド GPU 構成で dGPU の常時ウェイクを防止）、制御基準は CPU 温度のみを使用し、ホーム画面の GPU カードも表示しません。",
       "gpuDevice": "GPU デバイス",
       "gpuDeviceHintDetected": "自動選択されたデバイス: {{model}}",
       "gpuDeviceHintAuto": "自動選択では可能な限り dGPU を優先します。",
@@ -769,13 +959,79 @@
       "autoStartTitle": "Windows 起動時に起動",
       "autoStartDescription": "Windows 起動時に自動実行します",
       "autoStartTip": "管理者権限で実行すると毎回の UAC 確認を省略できます",
+      "autoStartTitleLinux": "ログイン時に起動",
+      "autoStartDescriptionLinux": "デスクトップにログインすると自動実行します（XDG 自動起動エントリ）",
+      "autoStartDescriptionMac": "ログイン後に自動実行します（LaunchAgent。システム設定 → 一般 → ログイン項目で管理できます）",
+      "trayTitle": "システムトレイアイコン",
+      "trayDescription": "タスクバーの通知領域にトレイアイコンを表示します",
+      "trayTip": "オフでもファン制御はバックグラウンドで動作しますが、ウィンドウを再表示するにはアプリを再起動する必要があります",
+      "trayEnabledToast": "システムトレイアイコンを表示しました",
+      "trayDisabledToast": "システムトレイアイコンを非表示にしました",
+      "trayDisabledHint": "ファン制御は継続します。ウィンドウを閉じた後に再表示するにはアプリを再起動してください",
+      "trayToggleFailed": "システムトレイの切り替えに失敗しました: {{error}}",
+      "quitAllAction": "完全に終了",
+      "quitAllTitle": "THRM を完全に終了",
+      "quitAllConfirm": "終了",
+      "quitAllDescription": "ウィンドウとバックグラウンドのファン制御サービスを終了し、クーラーは既定の動作に戻ります。トレイアイコンが非表示のため、これが唯一の終了手段です。",
+      "quitAllFailed": "終了に失敗しました: {{error}}",
       "reconnectTitle": "設定を維持",
       "reconnectDescription": "再接続後もアプリ設定を引き続き使用します",
       "reconnectTip": "切断後にデバイス既定モードへ戻るのを防ぐため、有効化を推奨します",
+      "suspendTurnOffTitle": "スリープ時にオフ",
+      "suspendTurnOffDescription": "システムのスリープ時にファンとライトを停止し、復帰時に自動で元に戻します",
+      "suspendTurnOffTip": "スリープ中もBluetoothを維持するPC向け：スリープ中は停止して省電力・静音にし、復帰時に元の状態へ戻します",
+      "suspendTurnOffNeedThrm": "THRM カスタムファーム v1 以降が必要です（バージョン情報ページから書き込み）",
+      "flydigi": {
+        "title": "Flydigi Space Station 互換",
+        "description": "Flydigi のバックグラウンドサービスがクーラーを乗っ取るのを防ぎます",
+        "tip": "Flydigi Space Station のサービスは SYSTEM 権限で常駐し、ファンとライティングのコマンドをクーラーへ送り続けるため、THRM と制御を奪い合います。有効にすると THRM がクーラーのデバイスにセキュリティ記述子を書き込み、現在のユーザーだけを許可してこのサービスを締め出します。Flydigi のコントローラーマッピング、仮想キーボード／マウス、トリガー機能には影響しません。管理者権限が必要で、オフにすれば完全に元へ戻ります。",
+        "statusServiceRunning": "Flydigi Space Station サービスが実行中で、クーラーの制御が競合する可能性があります",
+        "statusServiceIdle": "Flydigi Space Station がインストール済みです。有効にすると乗っ取りを防げます",
+        "statusNoDevice": "有効です。クーラー接続後に自動で適用されます",
+        "statusNeedsReconnect": "書き込み済みです。クーラーの再接続または Windows の再起動後に有効になります",
+        "statusActive": "適用済みです。Flydigi サービスはクーラーを制御できません",
+        "statusApplied": "{{applied}}/{{total}} 個のデバイスノードに適用済み",
+        "statusError": "検出に失敗しました: {{error}}",
+        "toastEnabled": "Flydigi 互換を有効にしました",
+        "toastNeedsReconnect": "有効にしました。クーラーの再接続または再起動後に反映されます",
+        "toastDisabled": "Flydigi 互換を無効にし、デバイス権限を元に戻しました",
+        "toastFailed": "Flydigi 互換の設定に失敗しました: {{error}}"
+      },
+      "rtssTitle": "RTSS オンスクリーン表示",
+      "rtssDescription": "有効にするとクーラーの回転数を RTSS オーバーレイに表示し、既定では既存項目の下に配置します。",
+      "rtssIntervalTitle": "RTSS 更新間隔",
+      "rtssIntervalDescription": "共有メモリの更新頻度のみを制限し、デバイスの取得間隔やファン制御の応答性には影響しません。",
+      "rtssPositionTitle": "回転数の表示位置（任意）",
+      "rtssPositionDescription": {
+        "intro": "位置を変更する場合は、THRM で移動するか RTSS OverlayEditor で指定します。いつでも切り替えられます。",
+        "anchor": "既定の表示には位置レイヤーは不要です。設定すると OverlayEditor で回転数の位置を個別に移動できます。",
+        "custom": "RTSS レイアウトを変更せず、矢印ボタンまたはキーボードで位置を移動します。"
+      },
+      "rtssPositionControls": "回転数の表示位置を調整",
+      "rtssMoveUp": "上へ移動",
+      "rtssMoveDown": "下へ移動",
+      "rtssMoveLeft": "左へ移動",
+      "rtssMoveRight": "右へ移動",
+      "rtssResetPosition": "位置をリセット",
+      "rtssPositionValue": "位置: X {{x}}、Y {{y}}",
+      "rtssPositionSaveFailed": "RTSS の表示位置を保存できませんでした：{{error}}",
+      "rtssLayoutDetected": "現在のレイアウト: {{layout}}",
+      "rtssLayoutNotDetected": "RTSS の現在のレイアウトを検出できません",
+      "rtssRefreshLayoutStatus": "RTSS レイアウトを再検出",
+      "rtssAnchorReady": "位置レイヤーを設定済みです。OverlayEditor で回転数の位置を移動できます",
+      "rtssAnchorNotConfigured": "位置レイヤーは未設定ですが、既定の表示には影響しません。",
+      "rtssCreateAnchor": "位置レイヤーを設定",
+      "rtssReviewAnchor": "位置レイヤーを確認",
+      "rtssAnchorDialogTitle": "RTSS 位置レイヤーの設定",
+      "rtssAnchorConfirm": "先に RTSS OverlayEditor を閉じてください。現在のレイアウトをバックアップして、1% の空文字位置レイヤーを作成、識別、または末尾へ移動します。",
+      "rtssAnchorCurrentLayout": "現在のレイアウト：{{layout}}",
+      "rtssAnchorContinue": "設定を続ける",
+      "rtssAnchorSuccessTitle": "位置レイヤーを設定しました",
+      "rtssAnchorSuccessDescription": "レイアウトのバックアップを保存しました。復元が必要な場合は、次のファイルを使用してください。",
+      "rtssAnchorBackupLabel": "レイアウトのバックアップファイル",
+      "rtssBackupUnknown": "バックアップパス不明",
       "blurTitle": "ウィンドウ素材",
-      "blurDescription": "アクリル、マイカ、またはマイカ Alt を選択します。変更は再起動後に反映されます。",
-      "suspendFanOffTitle": "スリープ時に停止",
-      "suspendFanOffDescription": "システムがスリープ/休止状態になると、ファンを 0 RPM にし、ギアライトと RGB をオフにします。"
+      "blurDescription": "アクリル、マイカ、またはマイカ Alt を選択します。変更は再起動後に反映されます。"
     },
     "offline": {
       "message": "デバイスが接続されていないため、一部機能は利用できません"
@@ -913,6 +1169,16 @@
         "mica": "マイカ",
         "tabbed": "マイカ Alt",
         "off": "オフ"
+      },
+      "rtssInterval": {
+        "250": "250 ミリ秒",
+        "500": "500 ミリ秒",
+        "1000": "1 秒",
+        "2000": "2 秒"
+      },
+      "rtssPositionMode": {
+        "anchor": "RTSS で調整",
+        "custom": "THRM で調整"
       }
     }
   }

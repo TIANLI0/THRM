@@ -1,8 +1,6 @@
 package guiapp
 
 import (
-	"context"
-
 	"github.com/TIANLI0/THRM/internal/appmeta"
 	"github.com/TIANLI0/THRM/internal/ipc"
 	"github.com/TIANLI0/THRM/internal/theme"
@@ -22,11 +20,14 @@ func New(themeManager *theme.Manager) *App {
 	}
 }
 
-// Startup 应用启动时调用
-func (a *App) Startup(ctx context.Context) {
-	a.ctx = ctx
-
+// startup 连接核心服务，由 ServiceStartup 在后台协程里调用。
+func (a *App) startup() {
 	guiLogger.Infof("=== %s GUI 启动 ===", appmeta.AppName)
+
+	// 看护协程负责在核心重启/连接失效后自动重连并让前端重新同步状态，
+	// 这样"连接是否还活着"不再依赖前端恰好有请求在飞。
+	// 必须在下面的早退分支之前启动：核心此刻不可用恰恰是最需要它的场景。
+	a.startIPCWatchdog()
 
 	if !EnsureCoreServiceRunning() {
 		guiLogger.Error("核心服务不可用，GUI 将进入受限状态")
@@ -41,7 +42,8 @@ func (a *App) Startup(ctx context.Context) {
 	} else {
 		guiLogger.Info("已连接到核心服务")
 		a.ipcClient.SetEventHandler(a.handleCoreEvent)
-		if resp, pingErr := a.ipcClient.SendRequest(ipc.ReqPing, nil); pingErr != nil || resp == nil || !resp.Success {
+		go a.syncCoreEventSubscription()
+		if resp, gen, pingErr := a.ipcClient.SendRequestTracked(ipc.ReqPing, nil, 0); pingErr != nil || resp == nil || !resp.Success {
 			if pingErr != nil {
 				guiLogger.Errorf("核心服务 Ping 失败: %v", pingErr)
 				a.emitCoreServiceError(pingErr.Error())
@@ -49,7 +51,8 @@ func (a *App) Startup(ctx context.Context) {
 				guiLogger.Errorf("核心服务 Ping 返回异常: %+v", resp)
 				a.emitCoreServiceError("核心服务 Ping 返回异常")
 			}
-			a.ipcClient.Close()
+			// 只关 Ping 所在的连接，看护协程此时可能已经换上了新连接。
+			a.ipcClient.CloseGeneration(gen)
 		} else {
 			a.emitCoreServiceOK()
 		}
@@ -61,10 +64,4 @@ func (a *App) Startup(ctx context.Context) {
 // GetAppVersion 返回应用版本号（来自版本模块）
 func (a *App) GetAppVersion() string {
 	return version.Get()
-}
-
-// OnWindowClosing 窗口关闭事件处理
-func (a *App) OnWindowClosing(ctx context.Context) bool {
-	a.captureWindowState()
-	return false
 }

@@ -3,6 +3,28 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: local("HarmonyOS Sans SC"), url("/fonts/HarmonyOSSansSC-Regular.subset.woff2") format("woff2");
+}
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  font-weight: 500 600;
+  font-style: normal;
+  font-display: swap;
+  src: local("HarmonyOS Sans SC Medium"), url("/fonts/HarmonyOSSansSC-Medium.subset.woff2") format("woff2");
+}
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: local("HarmonyOS Sans SC Bold"), url("/fonts/HarmonyOSSansSC-Bold.subset.woff2") format("woff2");
+}
+
 :root {
   --background: #f6f8fc;
   --foreground: #111827;
@@ -30,7 +52,18 @@
   --chart-primary-glow: rgba(47, 109, 246, 0.36);
   --chart-point-shadow: rgba(0, 0, 0, 0.1);
   --chart-temperature-indicator: #ef4444;
-  --chart-tooltip-bg: rgba(255, 255, 255, 0.95);
+  /* 自适应学习 2.0 生成的曲线：与主曲线拉开色相，避免两条线混淆 */
+  --chart-adaptive: #8b5cf6;
+  /* 分类配色：散热收益报告里多条传感器曲线的身份色。
+     顺序固定、不循环使用，且已用 CVD 分离度与对比度校验过（浅色下
+     aqua/yellow/magenta 低于 3:1，靠图例色块与下方传感器表提供识别冗余）。 */
+  --viz-1: #2a78d6;
+  --viz-2: #eb6834;
+  --viz-3: #1baf7a;
+  --viz-4: #eda100;
+  --viz-5: #e87ba4;
+  --viz-6: #008300;
+  --chart-tooltip-bg: rgba(255, 255, 255, 0.72);
   --chart-tooltip-border: transparent;
   --chart-tooltip-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
   --chart-tooltip-text: #111827;
@@ -71,6 +104,10 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-destructive: var(--destructive);
+  /* 拉丁字体本地打包（见 layout.tsx）；CJK 打包 HarmonyOS Sans SC 子集（见顶部 @font-face），缺字回退系统字体 */
+  --font-ui-sans: "Manrope Variable";
+  --font-ui-cjk: "HarmonyOS Sans SC", "HarmonyOS Sans", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC";
+  --font-geist-mono: "Geist Mono Variable";
   --font-sans: var(--font-ui-sans), var(--font-ui-cjk);
   --font-mono: var(--font-geist-mono);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -127,7 +164,15 @@
   --chart-primary-glow: rgba(255, 75, 38, 0.42);
   --chart-point-shadow: rgba(0, 0, 0, 0.45);
   --chart-temperature-indicator: #ff7048;
-  --chart-tooltip-bg: rgba(17, 22, 29, 0.96);
+  --chart-adaptive: #a78bfa;
+  /* 深色下是同样八色按深色背景重新取级，不是简单反转。 */
+  --viz-1: #3987e5;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
+  --viz-4: #c98500;
+  --viz-5: #d55181;
+  --viz-6: #008300;
+  --chart-tooltip-bg: rgba(17, 22, 29, 0.72);
   --chart-tooltip-border: #303845;
   --chart-tooltip-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6);
   --chart-tooltip-text: #e5e7eb;
@@ -201,6 +246,23 @@
 
 [data-page-reveal="cards"] > * > :nth-child(5) {
   animation-delay: 0.32s;
+}
+
+/* 首页栅格是多列的：一行里可能并排好几张卡片，上面那套按元素顺序的阶梯会让
+   同一行的卡片从左到右依次亮起，看着像在逐个加载。改成按"视觉行"分组——
+   行号由组件按 12 栅格算好写在 --reveal-row 上，同一行的卡片拿到同一个延迟。
+
+   与上面的 :nth-child 规则特殊度相同，靠书写顺序覆盖；其它标签页没有
+   data-reveal-row，仍然走按元素顺序的阶梯。 */
+[data-page-reveal="cards"] > * > [data-reveal-row] {
+  animation-delay: calc(var(--reveal-index, 0) * 0.08s);
+}
+
+/* 栅格在 md 以上才是 12 列；窄到单列时每张卡片自成一行，按元素顺序即可。 */
+@media (min-width: 768px) {
+  [data-page-reveal="cards"] > * > [data-reveal-row] {
+    animation-delay: calc(var(--reveal-row, 0) * 0.08s);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -279,8 +341,9 @@ body {
 body {
   overflow: hidden;
   /* 西文优先 Manrope，中文使用内置 CJK 字体，日文直接走系统字体回退 */
-  font-family: var(--font-sans), "PingFang SC", "Hiragino Sans GB",
-    "Hiragino Sans", "Yu Gothic UI", "HarmonyOS Sans SC", "Source Han Sans SC", "Noto Sans CJK SC",
+  font-family: var(--font-sans), "HarmonyOS Sans SC", "HarmonyOS Sans",
+    "PingFang SC", "Hiragino Sans GB",
+    "Hiragino Sans", "Yu Gothic UI", "Source Han Sans SC", "Noto Sans CJK SC",
     "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI Variable",
     "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, Helvetica,
     sans-serif;
@@ -290,6 +353,29 @@ body {
   -ms-user-select: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* 低缩放屏幕（1080p@100%/125% 等）：内置的 HarmonyOS Sans SC 子集没有 hinting，
+   小字号在 96~120 DPI 下笔画落不到像素格上，显得发虚。这类屏幕上中文优先用带
+   ClearType hinting 的微软雅黑 UI；高分屏像素足够密，仍用内置字体。
+   韩文规则（下方）选择器更具体，不受影响。 */
+@media (max-resolution: 1.49dppx) {
+  body {
+    font-family: var(--font-sans), "Microsoft YaHei UI", "Microsoft YaHei",
+      "HarmonyOS Sans SC", "HarmonyOS Sans", "PingFang SC", "Hiragino Sans GB",
+      "Hiragino Sans", "Yu Gothic UI", "Source Han Sans SC", "Noto Sans CJK SC",
+      "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Arial,
+      Helvetica, sans-serif;
+  }
+}
+
+/* 韩文：内置的 HarmonyOS Sans SC 子集与雅黑都不含谚文，直接把系统韩文字体排到中文字体之前，
+   避免逐字回退造成字形混杂（data-locale 由 i18n.tsx 写入） */
+:root[data-locale="ko-KR"] body {
+  font-family: var(--font-ui-sans), "Malgun Gothic", "맑은 고딕",
+    "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR",
+    "Source Han Sans KR", "Segoe UI Variable", "Segoe UI", -apple-system,
+    BlinkMacSystemFont, Arial, Helvetica, sans-serif;
 }
 
 /* 等宽场景同样使用平滑渲染 */
@@ -424,6 +510,14 @@ textarea,
   animation: pulse-ring 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+/* 按转速旋转的风扇图标（SpinningFanIcon）：系统要求减少动态效果时不转。
+   失焦暂停由组件内联 animation-play-state 控制。 */
+@media (prefers-reduced-motion: reduce) {
+  .fan-spin {
+    animation: none;
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -484,4 +578,29 @@ textarea,
 
 .cn-toast-info {
   border-color: color-mix(in srgb, #3b82f6 40%, var(--border)) !important;
+}
+
+/* ── 首页卡片排序（SortableJS）──
+   ghost 是落点占位（真实节点被移到目标位置后留下的那个），
+   chosen 是被按住的那张，dragging 是跟着指针飞的克隆体。 */
+.home-card-ghost {
+  opacity: 0.35;
+  border-radius: 0.75rem;
+  outline: 2px dashed color-mix(in srgb, var(--primary) 60%, transparent);
+  outline-offset: 2px;
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.home-card-ghost > * {
+  visibility: hidden;
+}
+
+.home-card-chosen {
+  cursor: grabbing;
+}
+
+.home-card-dragging {
+  cursor: grabbing;
+  opacity: 0.95;
+  box-shadow: 0 18px 40px -12px rgb(0 0 0 / 0.35);
 }

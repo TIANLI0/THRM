@@ -17,7 +17,8 @@ export interface FanData {
   reportId: number;
   magicSync: number;
   command: number;
-  status: number;
+  frameLength: number;
+  status?: number;
   gearSettings: number;
   currentMode: number;
   reserved1: number;
@@ -46,6 +47,7 @@ export interface TemperatureData {
   updateTime: number;  // 更新时间戳
   bridgeOk?: boolean;  // 桥接程序是否正常
   bridgeMessage?: string; // 桥接程序提示
+  cpuTempError?: string; // CPU 温度专属故障说明（GPU 正常时 bridgeOk 仍为 true）
 }
 
 export interface TemperatureSensor {
@@ -70,20 +72,24 @@ export interface AppConfig {
   fanCurveProfiles?: FanCurveProfile[];
   activeFanCurveProfileId?: string;
   gearLight: boolean;          // 挡位灯
+  suspendTurnOff: boolean;     // 系统休眠时关闭风扇与灯效，唤醒后自动恢复
   powerOnStart: boolean;       // 通电自启动
   windowsAutoStart: boolean;   // Windows开机自启动
   // 主题模式：system/light/dark 为内置基础主题；其它字符串为自定义主题 id（如 'thrm'）
   themeMode?: string;
+  uiLanguage?: string;         // 核心侧(托盘/系统通知)界面语言，仅由 SetUILanguage 维护，UpdateConfig 会忽略它
   smartStartStop: string;      // 智能启停
   brightness: number;          // 亮度
   tempUpdateRate: number;      // 温度更新频率(秒)
   tempSampleCount?: number;
   tempSource?: 'max' | 'cpu' | 'gpu';
+  temperatureHistoryRetentionHours?: number; // 后台温度历史保留时长(小时)，由专用接口维护
+
   cpuSensor?: string;
   cpuSensors?: string[];       // CPU 多传感器选择(多核平均)；为空则按 cpuSensor 单选/自动
   gpuSensor?: string;
   windowBlur?: 'auto' | 'on' | 'acrylic' | 'mica' | 'tabbed' | 'off'; // 窗口材质；on 为旧版兼容值
-  suspendFanOff?: boolean;     // 系统休眠时归零转速并关闭挡位灯/RGB
+  rtss?: RTSSConfig;
   configPath: string;          // 配置文件路径
   manualGear: string;          // 手动挡位设置
   manualLevel: string;         // 手动挡位级别(低中高)
@@ -91,17 +97,16 @@ export interface AppConfig {
   guiMonitoring: boolean;      // GUI监控开关
   customSpeedEnabled: boolean; // 自定义转速开关
   customSpeedRPM: number;      // 自定义转速值(无上下限)
-  speedAvoidance?: SpeedAvoidanceConfig;
   timeCurveSchedule?: TimeCurveScheduleConfig;
   smartControl: SmartControlConfig; // 学习型智能控温
 }
 
-export interface SpeedAvoidanceConfig {
+export interface RTSSConfig {
   enabled: boolean;
-  minRpm: number;
-  maxRpm: number;
-  marginRpm: number;
-  emergencyBypassTemp: number;
+  updateIntervalMs: 250 | 500 | 1000 | 2000;
+  positionMode?: 'anchor' | 'custom';
+  positionX?: number;
+  positionY?: number;
 }
 
 export interface TimeCurveScheduleConfig {
@@ -142,7 +147,6 @@ export interface SmartControlConfig {
   overheatWeight: number;
   rpmDeltaWeight: number;
   noiseWeight: number;
-  trendGain: number;
   maxLearnOffset: number;
   learnedOffsets: number[];
   learnedOffsetsHeat: number[];
@@ -180,6 +184,31 @@ export interface LegionPowerModePayload {
 
 export interface LegionFnQSupportPayload {
   supported: boolean;
+}
+
+/**
+ * 飞智空间站兼容处理状态。
+ * 对应 Go 侧 internal/flydigicompat.Status。
+ */
+export interface FlydigiCompatStatus {
+  /** 当前平台是否支持（仅 Windows） */
+  supported: boolean;
+  /** 是否安装了飞智空间站服务 */
+  serviceInstalled: boolean;
+  /** 飞智空间站服务是否正在运行 */
+  serviceRunning: boolean;
+  /** 注册表里匹配到的散热器设备节点数 */
+  totalNodes: number;
+  /** 已写入 THRM 安全描述符的节点数 */
+  appliedNodes: number;
+  /** 当前在线的节点数 */
+  presentNodes: number;
+  /** 在线设备上是否已真正生效；null 表示当前没有在线设备 */
+  effective: boolean | null;
+  /** 已写入但尚未生效，需要重连散热器或重启系统 */
+  needsReconnect: boolean;
+  /** 检测/写入过程中的错误描述 */
+  error: string;
 }
 
 export interface DebugInfo {
@@ -243,18 +272,47 @@ export interface DeviceSettings {
   available: boolean;
   source: string;
   readAt: string;
+  readErrors?: string[];
   model?: string;
+  deviceCpuModel?: string;
+  deviceCpuModelSource?: string;
+  hidManufacturer?: string;
+  hidProduct?: string;
+  hidSerialNumber?: string;
+  hidReleaseNumber?: number;
+  hidReleaseNumberHex?: string;
+  firmwareVersion?: string;
+  firmwareVersionRaw?: string;
+  thrmFirmwareVersion?: number; // THRM 定制固件版本（0/缺省=原厂）
+  firmwareReadStatus?: 'ready' | 'failed' | 'unsupported';
+  firmwareReadError?: string;
+  deviceIdentifier?: string;
+  identityMarker?: string;
+  identityHex?: string;
+  configState?: string;
+  configStateName?: string;
+  controllerCapabilityTier?: number;
+  /** 按能力档位推导出的、设备真的会切换过去的最高挡位。固件对超出的挡位照常回 ACK 但不换挡。 */
+  maxSelectableGear?: number;
+  runtimeProfileRaw?: number;
+  measuredRpm?: number;
+  targetRpm?: number;
   gearRpmTable?: DeviceGearRPM[];
-  workMode?: string;
-  workModeName?: string;
+  queriedWorkState?: string;
+  queriedWorkStateName?: string;
+  liveModeFlags?: string;
+  liveModeName?: string;
+  activeGear?: number;
+  selectedGear?: number;
+  realtimeActive?: boolean;
   rgbState?: string;
   rgbStateName?: string;
   status?: DeviceStatusRead;
   rawFrames?: DeviceDebugFrame[];
 }
 
-// 自启动方式
-export type AutoStartMethod = 'none' | 'task_scheduler' | 'registry';
+// 自启动方式。task_scheduler/registry 为 Windows；desktop 为 Linux 的 XDG autostart 条目。
+export type AutoStartMethod = 'none' | 'task_scheduler' | 'registry' | 'desktop';
 
 // 自启动信息
 export interface AutoStartInfo {

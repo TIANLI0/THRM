@@ -1,4 +1,35 @@
 {
+  "firmwareUpdate": {
+    "rowTitle": "固件更新",
+    "rowDescription": "刷入官方或自定义固件（需进入下载模式）",
+    "rowAction": "打开",
+    "title": "固件更新",
+    "subtitle": "刷入官方最新固件或自定义固件",
+    "unsupported": "固件刷写目前仅支持 Windows。",
+    "unknownDevice": "未识别设备",
+    "ispReady": "已进入下载模式",
+    "ispWaiting": "等待进入下载模式",
+    "driverOk": "驱动就绪",
+    "driverMissing": "需安装驱动",
+    "enterDownloadMode": "请让设备进入下载模式：按住设备上的按键，再插入 USB 连接电脑。",
+    "installDriver": "安装驱动",
+    "uninstallDriver": "卸载驱动",
+    "driverInstalled": "驱动安装成功",
+    "driverUninstalled": "驱动已卸载",
+    "checkOfficial": "检查官方更新",
+    "pickLocal": "选择本地文件",
+    "official": "官方",
+    "custom": "THRM 自定义",
+    "currentFirmware": "当前固件",
+    "noFirmware": "暂无可用固件",
+    "flashNow": "刷入",
+    "flashing": "刷写中…",
+    "writing": "写入",
+    "verifying": "校验",
+    "flashSuccess": "刷写完成，设备已复位",
+    "flashFailed": "刷写失败",
+    "footer": "驱动使用系统自带 WinUSB（仅需一次管理员授权），可随时在此或设备管理器卸载。刷写失败可重新进入下载模式再试，几乎不会变砖。"
+  },
   "connectionRecovery": {
     "title": "连接向导",
     "temperatureTitle": "温度监控需要恢复",
@@ -30,7 +61,8 @@
     "languages": {
       "zh-CN": "简体中文",
       "en-US": "English",
-      "ja-JP": "日本語"
+      "ja-JP": "日本語",
+      "ko-KR": "한국어"
     },
     "actions": {
       "apply": "应用",
@@ -93,7 +125,7 @@
   },
   "store": {
     "bridgeWarning": {
-      "default": "CPU/GPU 温度读取失败，可尝试重新初始化温度监控；若 CPU 仍为空，请安装或更新 PawnIO，或关闭其它硬件监控工具。"
+      "default": "CPU/GPU 温度读取失败。CPU 温度依赖 PawnIO 驱动读取，可点击“重装 PawnIO”后重启 THRM；若仍不可用，请关闭其它硬件监控工具后重试。"
     },
     "coreService": {
       "unavailable": "核心服务不可用。请检查 THRM Core.exe 是否被安全软件隔离，或重新安装/恢复 Core 后重试。",
@@ -128,8 +160,13 @@
       "good": "良好"
     },
     "tempGauge": {
-      "loading": "读取中…",
-      "monitoringDisabled": "已停用监测"
+      "loading": "读取中…"
+    },
+    "gpuAbsent": {
+      "hint": "未检测到 GPU 温度",
+      "action": "停用 GPU 监测",
+      "actionTooltip": "没有找到带温度传感器的显卡。没有独显、或核显不提供温度的电脑可以停用 GPU 监测，控温改为只看 CPU，首页也不再显示这张卡片。",
+      "disabledHint": "首页已隐藏 GPU 卡片。如需恢复，可在「设置 → 风扇控制 → GPU 基准」中重新打开「监测」。"
     },
     "fan": {
       "targetSummary": "目标 {{target}} · {{gear}}"
@@ -179,6 +216,7 @@
     },
     "maxRpmHint": {
       "bs1": "BS1 最高可达超频挡 3000 RPM。",
+      "max5000": "当前自定义转速上限最高可达 5000 RPM。",
       "max4000": "当前已解锁超频上限，最高可达 4000 RPM。",
       "max3300": "当前最高为强劲档，最高可达 3300 RPM，使用 PD 27W 充电头以解锁上限。",
       "max2760": "当前最高为标准档，最高可达 2760 RPM，使用 PD 27W 充电头以解锁上限。",
@@ -200,7 +238,8 @@
       "cpuTemperature": "CPU 温度",
       "gpuTemperature": "GPU 温度",
       "fanRpm": "风扇转速",
-      "laptopFan": "本机风扇转速"
+      "laptopFan": "本机风扇转速",
+      "laptopFanTooltip": "这是笔记本内置风扇的转速"
     },
     "disconnected": {
       "title": "设备未连接",
@@ -214,7 +253,9 @@
       "transportLine": "通信方式：{{transport}}",
       "pipeLine": "命名管道：{{pipe}}",
       "diagnosticsLine": "诊断信息：{{message}}",
-      "reinitialize": "重新初始化温度监控"
+      "reinitialize": "重新初始化温度监控",
+      "reinstallPawnIo": "重装 PawnIO",
+      "reinstallPawnIoRunning": "正在重装 PawnIO…"
     },
     "controlProtection": "控制与保护",
     "stats": {
@@ -225,6 +266,25 @@
       "tempStatus": "温度状态",
       "cpuPower": "CPU 功耗",
       "gpuPower": "GPU 功耗"
+    },
+    "layout": {
+      "moveEarlier": "前移一位",
+      "moveLater": "后移一位",
+      "moveFirst": "移到最前",
+      "moveLast": "移到最后",
+      "reset": "恢复默认顺序",
+      "cards": {
+        "hero": "设备概览",
+        "cpu": "CPU 温度",
+        "gpu": "GPU 温度",
+        "fan": "风扇转速",
+        "runtime": "运行详情",
+        "curve": "温控曲线",
+        "history": "温度历史"
+      },
+      "startSorting": "拖动排序",
+      "stopSorting": "完成排序",
+      "sortingHint": "拖动卡片调整位置，按 Esc 结束"
     }
   },
   "manualGear": {
@@ -252,17 +312,38 @@
     "title": "关于 {{name}}",
     "description": "{{name}} 是一款面向飞智笔记本压风散热器系列设备的第三方驱动与控制工具。",
     "images": {
-      "logoAlt": "{{name}} 标志",
       "wordmarkAlt": "{{name}} 字标",
       "avatarAlt": "Tianli 头像",
       "supportQrAlt": "{{label}} 二维码"
     },
+    "specs": {
+      "license": "开源许可协议",
+      "platform": "支持主流操作系统",
+      "models": "支持设备系列"
+    },
     "version": {
       "current": "当前 {{version}}",
       "latest": "最新 {{version}}",
+      "deviceFirmware": "当前设备固件",
+      "firmwareReading": "正在读取…",
+      "firmwareReadFailed": "固件版本读取失败",
+      "firmwareRetry": "重新读取",
+      "firmwareUnsupported": "当前设备不支持读取固件版本",
+      "firmwareDisconnected": "设备未连接",
+      "copyFirmwareTooltip": "点击复制固件版本号",
+      "deviceIdentifier": "设备 ID：{{id}}",
+      "deviceIdentifierLabel": "设备 ID",
+      "deviceCpu": "设备 MCU：{{model}}",
+      "deviceCpuUnknown": "未从固件识别",
+      "hidRelease": "HID 版本字段：{{value}}",
+      "noDevice": "未连接",
+      "copyTooltip": "点击复制版本号",
+      "copied": "已复制：{{version}}",
+      "copyFailed": "复制失败",
       "checkingShort": "检查中…",
       "checkingButton": "检查中",
       "checkUpdate": "检查更新",
+      "checkUpdateSubtitle": "获取最新版本信息",
       "channelStable": "正式版",
       "channelPrerelease": "预发布",
       "prereleaseBadge": "Pre-release",
@@ -288,7 +369,11 @@
       "floatDoneHint": "本程序即将关闭并自动安装，更新窗口会展示进度，完成后自动重启新版本。",
       "updaterWindowTitle": "THRM 正在更新",
       "updaterWindowBody": "正在自动安装新版本，请勿关闭此窗口",
-      "updaterWindowRestarting": "更新完成，正在重启应用"
+      "updaterWindowRestarting": "更新完成，正在重启应用",
+      "changelogTitle": "更新日志",
+      "changelogTitleWithVersion": "更新日志 · {{version}}",
+      "viewChangelog": "查看更新日志",
+      "viewChangelogWithVersion": "查看 {{version}} 更新日志"
     },
     "contact": {
       "title": "开发者与联系",
@@ -296,6 +381,7 @@
       "email": "邮箱",
       "feedbackGroup": "反馈群",
       "feedbackGroupEntry": "QQ 群入口",
+      "website": "官网",
       "repository": "开源仓库",
       "repositoryPlatform": "GitHub"
     },
@@ -337,6 +423,21 @@
       "authorBadge": "作者",
       "anonymous": "匿名",
       "thanks": "感谢每一份支持，THRM 因你们而更好 ❤"
+    },
+    "openSource": {
+      "title": "开源声明",
+      "description": "THRM 以 MIT 协议开源。本软件的发行版本包含下列开源组件，各自按其原始许可证条款分发；完整许可证正文与版权声明见对应项目仓库。",
+      "appLicense": "THRM 自身以 MIT 协议授权",
+      "count": "共 {{total}} 个组件",
+      "viewSource": "查看本项目源码",
+      "mplNotice": "LibreHardwareMonitorLib 以 MPL-2.0 授权，本软件以未经修改的二进制形式使用；其源代码可在上述仓库获取。",
+      "groups": {
+        "framework": "应用框架与运行时",
+        "frontend": "界面与前端库",
+        "device": "设备与系统集成",
+        "backend": "后端基础库",
+        "fonts": "字体"
+      }
     }
   },
   "fanCurve": {
@@ -404,13 +505,7 @@
           "label": "静音优先",
           "description": "只允许学习降低转速，避免自动把风扇拉高。"
         }
-      },
-      "predictiveTitle": "功耗预测前馈",
-      "predictiveDescription": "根据 CPU/GPU 功耗突增与温升趋势提前升速，先于实测温度越过曲线点。此项独立于自适应学习。",
-      "laptopGuardTitle": "本机风扇联动缓降",
-      "laptopGuardDescription": "本机 CPU/GPU 风扇仍接近近期峰值时，限制散热器降速幅度，避免温度骤降后散热器快速降速、温度又回升的忽高忽低振荡。",
-      "laptopGuardToggleAria": "开关本机风扇联动缓降",
-      "predictiveToggleAria": "切换功耗预测前馈"
+      }
     },
     "noiseTest": {
       "title": "风扇噪音测试",
@@ -449,12 +544,10 @@
         "kneeTitle": "噪音拐点",
         "kneeValue": "约 {{rpm}} RPM 起噪音明显上升",
         "noKnee": "未检测到明显拐点",
-        "resonance": "检测到 {{rpm}} RPM 附近存在共振峰（高出趋势 {{db}} dB），建议设置 {{min}}-{{max}} RPM 避噪区间。",
+        "resonance": "检测到 {{rpm}} RPM 附近存在共振峰（高出趋势 {{db}} dB），可在曲线上避开这一转速附近。",
         "lowConfidence": "全程噪音变化过小，测量区分度不足。请把麦克风移近散热器、确认环境安静后重测；本次结果不建议写入学习档案。",
         "applyProfile": "写入学习模式噪音档案",
         "profileApplied": "噪音档案已写入",
-        "applyAvoidance": "设置避噪区间 {{min}}-{{max}} RPM",
-        "avoidanceApplied": "避噪区间已设置",
         "retest": "重新测试",
         "close": "完成"
       },
@@ -466,32 +559,8 @@
         "failed": "噪音测试失败",
         "restoreFailed": "恢复风扇设置失败，请手动检查转速模式",
         "profileSaved": "噪音档案已保存，学习模式将参考实测噪音进行静音优化",
-        "avoidanceSaved": "已启用 {{min}}-{{max}} RPM 避噪区间",
         "applyFailed": "保存失败"
       }
-    },
-    "avoidance": {
-      "title": "避噪转速区间",
-      "badge": "已启用",
-      "description": "当自动控温计算出的目标转速落入噪音敏感区间时，自动跳到区间外，减少轴噪概率。",
-      "toggleAria": "切换避噪转速区间",
-      "minTitle": "区间起点",
-      "minDescription": "噪音区间的较低转速边界。",
-      "maxTitle": "区间终点",
-      "maxDescription": "噪音区间的较高转速边界。",
-      "marginTitle": "避让余量",
-      "marginDescription": "落入区间时，额外向外跳开的 RPM 余量。",
-      "bypassTitle": "高温旁路",
-      "bypassDescription": "温度达到该阈值时临时忽略避让，优先散热。",
-      "summary": "避让区间 {{min}} - {{max}} RPM，余量 {{margin}} RPM",
-      "activeHint": "当前目标 {{rpm}} RPM 处于敏感区间，系统会自动避让",
-      "autoOnlyHint": "仅在智能变频模式下生效",
-      "revealButton": "调参",
-      "hiddenHint": "该功能已默认隐藏。以下均为通用默认值，需要按你的设备实测调参；如果不清楚需求请勿开启。",
-      "confirmTitle": "开启避噪转速区间调参",
-      "confirmBody1": "以下参数均为通用默认值，需要结合你设备的实测噪音进行调参才有意义。",
-      "confirmBody2": "如果不清楚具体需求，请不要开启，以免影响正常散热。",
-      "confirmAccept": "我已了解，展开设置"
     },
     "schedule": {
       "title": "分时曲线",
@@ -528,7 +597,7 @@
     },
     "history": {
       "detailsTitle": "温度与风扇历史详情",
-      "detailsDescription": "曲线页保留最近 1 小时的温度、功耗与风扇历史，便于对照当前曲线与负载变化。",
+      "detailsDescription": "曲线页保留可配置时长（默认 1 小时）的温度、功耗与风扇历史，便于对照当前曲线与负载变化。",
       "saving": "保存中",
       "backgroundRecording": "后台记录",
       "emptyEnabled": "后台记录已开启，等待更多温度与风扇样本。",
@@ -538,6 +607,20 @@
       "zoomHint": "在图表上拖拽可框选时间范围",
       "powerTrend": "功耗趋势",
       "waitingMoreSamples": "已记录 1 条样本，等待更多数据后展示趋势图。",
+      "retention": {
+        "label": "保留",
+        "hours": "{{count}} 小时"
+      },
+      "timeline": {
+        "deviceConnected": "设备已连接",
+        "deviceDisconnected": "设备断开",
+        "smartControlOn": "切换为智能控温",
+        "smartControlOff": "退出智能控温",
+        "curveSwitched": "切换风扇曲线",
+        "resumeFromSleep": "系统睡眠唤醒",
+        "systemSuspended": "系统进入睡眠",
+        "coreStarted": "核心服务启动"
+      },
       "series": {
         "cpu": "CPU",
         "gpu": "GPU",
@@ -567,7 +650,8 @@
         "noCpuPower": "暂无 CPU 功耗数据",
         "noGpuPower": "暂无 GPU 功耗数据",
         "noFanData": "暂无风扇数据"
-      }
+      },
+      "recordingGap": "记录中断"
     },
     "profiles": {
       "title": "曲线方案",
@@ -635,6 +719,91 @@
       "learningReset": "已重置学习偏移",
       "learningResetDescription": "风扇曲线将完全按用户设定执行",
       "resetFailed": "重置失败"
+    },
+    "benefit": {
+      "title": "散热收益实测",
+      "entryDescription": "实测这台散热器在不同转速下究竟带来了什么：降了几度、多释放了几瓦、哪个零部件受益最大。与学习模式无关。",
+      "entryButton": "开始实测",
+      "entryBadge": "{{span}} RPM → {{effect}}",
+      "description": "在同一个负载下把转速逐档锁定并等热稳定后采样，这样转速之间的差异才能归因给散热器本身。",
+      "intro": "测试会把散热器依次锁定在 {{steps}} 个转速档位，每档等温度稳定后采样，全程约 {{minutes}} 分钟。请先让机器跑起一个持续稳定的负载（游戏、渲染或烤机），并在整个测试期间保持它不变——中途关掉负载会让结果完全失真。",
+      "loadCheckTitle": "负载检查",
+      "loadReady": "负载已就绪，可以开始。",
+      "loadWaiting": "当前功耗过低。请先跑起一个持续负载（至少 {{min}}W），否则各转速下温度都一样，测不出区分度。",
+      "currentLoad": "当前功耗",
+      "loadLabelTitle": "负载说明（可选）",
+      "loadLabelDescription": "记下这次是在跑什么，方便日后对照。不同负载下的结果不可直接比较。",
+      "loadLabelPlaceholder": "例如：赛博朋克 2077 高画质",
+      "start": "开始测试",
+      "retest": "重新测试",
+      "stop": "中止测试",
+      "clear": "清除报告",
+      "runningStep": "第 {{index}}/{{total}} 档 · {{rpm}} RPM",
+      "phaseSettling": "等待热稳定",
+      "phaseSampling": "采样中",
+      "settlingHint": "已等待 {{seconds}} 秒，温度波动 {{range}}°C。热惯性需要时间，温度不再漂移后才会开始采样。",
+      "samplingHint": "正在采集该转速下的稳态温度与功耗。",
+      "keepLoadHint": "请保持负载不变，不要关闭游戏或切换到其他程序。测试结束后风扇会自动恢复原有控制方式。",
+      "sweetSpotMark": "甜点",
+      "series": {
+        "temp": "温度",
+        "power": "总功耗",
+        "laptopFan": "本机风扇",
+        "cpu": "CPU 温度",
+        "gpu": "GPU 温度"
+      },
+      "verdictTitle": "结论",
+      "regime": {
+        "thermal": "温度墙受限",
+        "power": "功耗墙受限",
+        "mixed": "温度与性能双收益",
+        "inconclusive": "未测出明显收益"
+      },
+      "regimeHint": {
+        "thermal": "温度顶在上限不动，散热器多吹的转速换成了更高的可持续功耗——收益体现为性能，而不是更凉。",
+        "power": "功耗保持恒定，散热器多吹的转速全部换成了更低的温度——收益体现为温度和寿命。",
+        "mixed": "温度下降的同时功耗也提高了，散热器在这个负载下同时带来了更凉和更快。",
+        "inconclusive": "温度和功耗都没有明显变化。可能是负载太轻、机器本身没有散热瓶颈，或散热器没有贴合到位。"
+      },
+      "underLoad": "测试负载：{{label}}",
+      "stats": {
+        "temp": "温度变化",
+        "power": "功耗变化",
+        "laptopFan": "本机风扇",
+        "sweetSpot": "噪音甜点",
+        "knee": "收益拐点"
+      },
+      "perKilo": "折算下来，每提高 1000 RPM：温度 {{temp}}°C，功耗 {{power}}W。",
+      "warningsTitle": "这份结果的可信度存在问题",
+      "warnings": {
+        "loadUnstable": "各档位之间的功耗差异过大，说明测试期间负载变了。转速之间的温差里混着负载差异，不能归因给散热器。",
+        "loadTooLight": "全程负载过轻，测不出区分度。请在持续重载下重测。",
+        "notSettled": "有档位在采样时温度仍在漂移，该档读数偏离真实稳态值。",
+        "rpmUnreachable": "风扇达不到部分目标转速，高转速档实际上没有测到。",
+        "fewSteps": "有效档位太少，不足以看出趋势。"
+      },
+      "sensorsTitle": "各零部件降温幅度",
+      "sensorsDescription": "从最低档到最高档的变化。整机平均会把 GPU 热点降 12°C 和 CPU 降 2°C 抹成一个没有意义的中间数，所以这里逐个列出。点击任意一行可把它加入上方温度图对比。",
+      "measuredAt": "测于 {{date}}",
+      "errors": {
+        "idle": "当前功耗只有 {{watts}}W，低于 {{min}}W。请先跑起持续负载再开始测试。",
+        "noPower": "读不到 CPU/GPU 功耗，无法进行散热收益测试。",
+        "failed": "测试失败: {{message}}",
+        "restore": "恢复风扇控制方式失败，请手动检查风扇设置。",
+        "disconnected": "设备未连接，无法开始测试。"
+      },
+      "sensorsCount": "{{count}} 个传感器",
+      "chartTemp": "温度 — 转速",
+      "chartPower": "总功耗 — 转速",
+      "chartLaptopFan": "本机风扇 — 转速",
+      "sensorLimit": "最多同时对比 {{count}} 个传感器，请先取消一个",
+      "noSeriesSelected": "未选择任何传感器。在下方列表中点选即可加入对比。",
+      "export": "导出 txt",
+      "exportDone": "已导出到 {{path}}",
+      "exportFailed": "导出失败: {{message}}",
+      "exportHint": "导出为纯文本，含每个档位的逐传感器原始读数与判定依据。可以直接把文件丢给 AI，问它这台机器该怎么设置转速、值不值得开到更高档。",
+      "phaseSpinning": "等待转速到位",
+      "spinningHint": "正在等待散热器稳定在目标转速（当前 {{rpm}} RPM）。风扇爬升期间的降温不属于该档位的稳态，所以要先等它到位。"
     }
   },
   "controlPanel": {
@@ -656,10 +825,30 @@
       "effectMode": "效果模式",
       "animationSpeed": "动画速度",
       "brightness": "亮度",
-      "smartTempWarning": "智能温控模式由设备自动控制灯效，不支持手动调节颜色与亮度。",
+      "smartTempWarning": "智能温控使用固件内置动画，由电脑最高温度驱动切换。可自定义温度区间与每段使用的内置动画，但单颗灯珠颜色与亮度由固件决定。",
       "colorLabel": "颜色 {{index}}",
       "applyHintConnected": "应用后立即生效",
-      "applyHintDisconnected": "下次连接时自动生效"
+      "applyHintDisconnected": "下次连接时自动生效",
+      "smartTemp": {
+        "bandsTitle": "温度区间",
+        "liveTemp": "当前 {{temp}}°C",
+        "noTemp": "暂无温度读数",
+        "fromZero": "起始",
+        "rangeUpTo": "– {{temp}}°C",
+        "rangeAndAbove": "以上",
+        "addBand": "添加区间",
+        "removeBand": "删除该区间",
+        "hysteresis": "切换回差",
+        "presetHint": "内置动画是一段白色高光沿灯带跑动的流光；温度越高的预设跑得越快。切换只改运行状态，不写入设备闪存。",
+        "preset1": "内置 1 · 绿色流光（慢）",
+        "preset2": "内置 2 · 黄色流光（中）",
+        "preset3": "内置 3 · 红色流光（快）",
+        "preset4": "内置 4 · 红色常亮",
+        "preset5": "内置 5 · 三帧流光",
+        "dependsOnRuntimeProfile": "该预设的颜色表由设备的运行配置字节（命令 0x09）决定：等于 1 时为红→粉，否则为白光跑蓝底"
+      },
+      "previewLabel": "灯条预览",
+      "previewHint": "按固件插值算法实时复现"
     },
     "fan": {
       "sectionTitle": "风扇控制",
@@ -684,7 +873,7 @@
       "gpuMonitoringToggleAria": "开关 GPU 温度监测",
       "gpuMonitoringDisabledToast": "已停用 GPU 温度监测",
       "gpuMonitoringEnabledToast": "已恢复 GPU 温度监测",
-      "gpuMonitoringDisabledHint": "不再轮询 GPU 传感器（混合显卡下可避免独显被持续唤醒），控温基准仅使用 CPU 温度。",
+      "gpuMonitoringDisabledHint": "不再轮询 GPU 传感器（混合显卡下可避免独显被持续唤醒），控温基准仅使用 CPU 温度，首页不再显示 GPU 卡片。",
       "gpuDevice": "显卡设备",
       "gpuDeviceHintDetected": "自动模式当前命中：{{model}}",
       "gpuDeviceHintAuto": "自动模式会优先尝试独显。",
@@ -770,13 +959,79 @@
       "autoStartTitle": "开机自启动",
       "autoStartDescription": "Windows 启动时自动运行",
       "autoStartTip": "以管理员身份运行可避免每次 UAC 授权",
+      "autoStartTitleLinux": "开机自启动",
+      "autoStartDescriptionLinux": "登录桌面后自动运行（XDG 自启动项）",
+      "autoStartDescriptionMac": "登录后自动运行（LaunchAgent，可在“系统设置 → 通用 → 登录项”中管理）",
+      "trayTitle": "系统托盘图标",
+      "trayDescription": "在任务栏通知区域显示托盘图标",
+      "trayTip": "关闭后控温后台照常运行，但需要重新启动本程序才能再打开窗口",
+      "trayEnabledToast": "已显示系统托盘图标",
+      "trayDisabledToast": "已关闭系统托盘图标",
+      "trayDisabledHint": "控温后台继续运行；关闭窗口后需重新启动程序才能再次打开界面",
+      "trayToggleFailed": "切换系统托盘失败：{{error}}",
+      "quitAllAction": "完全退出",
+      "quitAllTitle": "完全退出 THRM",
+      "quitAllDescription": "将同时关闭窗口和后台控温服务，风扇会回到设备默认行为。托盘图标已关闭，这里是唯一的退出入口。",
+      "quitAllConfirm": "退出",
+      "quitAllFailed": "退出失败：{{error}}",
       "reconnectTitle": "断连保持配置",
       "reconnectDescription": "重连后继续使用 APP 配置",
       "reconnectTip": "推荐开启，防止断连后进入设备默认模式",
+      "suspendTurnOffTitle": "休眠时关闭输出",
+      "suspendTurnOffDescription": "系统睡眠时关闭风扇与灯效，唤醒后自动恢复",
+      "suspendTurnOffTip": "适合睡眠不断蓝牙的电脑：睡眠期间停转关灯省电降噪，唤醒后恢复原状态",
+      "suspendTurnOffNeedThrm": "需要 THRM v1 及以上定制固件才能启用（在关于页刷入）",
+      "flydigi": {
+        "title": "飞智空间站兼容",
+        "description": "阻止飞智空间站后台服务接管散热器",
+        "tip": "飞智空间站的后台服务以 SYSTEM 身份常驻，会不停向散热器下发风扇和灯效指令，和 THRM 抢控制权。开启后 THRM 会给散热器设备写入安全描述符，只放行当前用户，把该服务挡在门外；飞智的手柄映射、虚拟键鼠、扳机等功能完全不受影响。需要管理员权限，关闭即可完整还原。",
+        "statusServiceRunning": "检测到飞智空间站服务正在运行，可能与 THRM 抢夺散热器",
+        "statusServiceIdle": "已安装飞智空间站，开启后可避免它接管散热器",
+        "statusNoDevice": "已开启，等待散热器接入后自动处理",
+        "statusNeedsReconnect": "已写入，重新连接散热器或重启系统后生效",
+        "statusActive": "已生效，飞智空间站服务无法再控制散热器",
+        "statusApplied": "已处理 {{applied}}/{{total}} 个设备节点",
+        "statusError": "检测失败：{{error}}",
+        "toastEnabled": "已开启飞智空间站兼容",
+        "toastNeedsReconnect": "已开启，重新连接散热器或重启系统后生效",
+        "toastDisabled": "已关闭飞智空间站兼容，设备权限已还原",
+        "toastFailed": "设置飞智空间站兼容失败：{{error}}"
+      },
+      "rtssTitle": "RTSS 屏幕显示",
+      "rtssDescription": "开启后直接在 RTSS 叠加层显示散热器转速，默认位于现有显示项目下方。",
+      "rtssIntervalTitle": "RTSS 刷新频率",
+      "rtssIntervalDescription": "限制共享内存写入频率，不影响散热器自身的数据采样和温控响应。",
+      "rtssPositionTitle": "转速显示位置（可选）",
+      "rtssPositionDescription": {
+        "intro": "需要调整位置时，可以在 THRM 中移动，或通过 RTSS OverlayEditor 定位。两种方式可以随时切换。",
+        "anchor": "默认显示不需要定位图层；配置后可以在 OverlayEditor 中单独拖动转速位置。",
+        "custom": "使用方向按钮或键盘移动位置，不需要修改 RTSS 布局。"
+      },
+      "rtssPositionControls": "调整转速显示位置",
+      "rtssMoveUp": "向上移动",
+      "rtssMoveDown": "向下移动",
+      "rtssMoveLeft": "向左移动",
+      "rtssMoveRight": "向右移动",
+      "rtssResetPosition": "恢复默认位置",
+      "rtssPositionValue": "当前位置：X {{x}}，Y {{y}}",
+      "rtssPositionSaveFailed": "保存 RTSS 显示位置失败：{{error}}",
+      "rtssLayoutDetected": "当前布局：{{layout}}",
+      "rtssLayoutNotDetected": "尚未检测到 RTSS 当前布局",
+      "rtssRefreshLayoutStatus": "重新检测 RTSS 布局",
+      "rtssAnchorReady": "定位图层已配置，可以在 OverlayEditor 中拖动转速位置",
+      "rtssAnchorNotConfigured": "定位图层尚未配置，不影响默认转速显示。",
+      "rtssCreateAnchor": "配置定位图层",
+      "rtssReviewAnchor": "检查定位图层",
+      "rtssAnchorDialogTitle": "配置 RTSS 定位图层",
+      "rtssAnchorConfirm": "请先关闭 RTSS OverlayEditor。THRM 将备份当前布局，然后创建、标记或移动一个 1% 的空文字定位图层到列表末尾。",
+      "rtssAnchorCurrentLayout": "当前布局：{{layout}}",
+      "rtssAnchorContinue": "继续配置",
+      "rtssAnchorSuccessTitle": "定位图层配置完成",
+      "rtssAnchorSuccessDescription": "备份文件已保存。需要恢复布局时，可以使用以下文件。",
+      "rtssAnchorBackupLabel": "布局备份文件",
+      "rtssBackupUnknown": "备份路径未知",
       "blurTitle": "窗口材质",
-      "blurDescription": "选择亚克力、云母或云母 Alt 材质，修改后需重启应用生效。",
-      "suspendFanOffTitle": "休眠时自动关闭",
-      "suspendFanOffDescription": "系统进入睡眠/休眠时，将风扇转速归零并关闭挡位灯与 RGB。"
+      "blurDescription": "选择亚克力、云母或云母 Alt 材质，修改后需重启应用生效。"
     },
     "offline": {
       "message": "设备未连接，部分功能不可用"
@@ -914,6 +1169,16 @@
         "mica": "云母",
         "tabbed": "云母 Alt",
         "off": "关闭"
+      },
+      "rtssInterval": {
+        "250": "250 毫秒",
+        "500": "500 毫秒",
+        "1000": "1 秒",
+        "2000": "2 秒"
+      },
+      "rtssPositionMode": {
+        "anchor": "在 RTSS 中调整",
+        "custom": "在 THRM 中调整"
       }
     }
   }

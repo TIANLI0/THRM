@@ -47,6 +47,14 @@ func (a *App) GetDeviceStatus() map[string]any {
 	}
 	var status map[string]any
 	json.Unmarshal(resp.Data, &status)
+	// 前端启动/重同步时从这里取温度，它里面是完整快照，同样用来播种温度缓存，
+	// 见 GetTemperature。
+	var snapshot struct {
+		Temperature *types.TemperatureData `json:"temperature"`
+	}
+	if err := json.Unmarshal(resp.Data, &snapshot); err == nil && snapshot.Temperature != nil {
+		a.mergeCurrentTemp(*snapshot.Temperature)
+	}
 	return status
 }
 
@@ -65,6 +73,24 @@ func (a *App) GetCurrentFanData() *FanData {
 
 func (a *App) RefreshDeviceSettings() (*DeviceSettings, error) {
 	resp, err := a.sendRequest(ipc.ReqRefreshDeviceSettings, nil)
+	if err != nil {
+		return nil, err
+	}
+	if !resp.Success {
+		return nil, fmt.Errorf("%s", resp.Error)
+	}
+	var settings DeviceSettings
+	if err := json.Unmarshal(resp.Data, &settings); err != nil {
+		return nil, err
+	}
+	return &settings, nil
+}
+
+// ReinitializeDeviceFirmware runs controller initialization. Passing true also
+// resets RPM/runtime/startup/LED state; Core restores the current App config
+// before returning the fresh readback.
+func (a *App) ReinitializeDeviceFirmware(factoryReset bool) (*DeviceSettings, error) {
+	resp, err := a.sendRequest(ipc.ReqReinitializeFirmware, factoryReset)
 	if err != nil {
 		return nil, err
 	}

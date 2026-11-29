@@ -2,7 +2,7 @@
 
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence, type Variants } from 'framer-motion';
+import { m as motion, AnimatePresence, LazyMotion, type Variants } from 'framer-motion';
 import {
   Copy,
   LineChart,
@@ -14,7 +14,6 @@ import {
   BluetoothConnected,
   BluetoothOff,
   X,
-  Fan,
   Thermometer,
   Sparkles,
   Info,
@@ -22,13 +21,15 @@ import {
   PanelLeftClose,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { BrowserOpenURL, Environment, Quit, WindowIsMaximised, WindowMinimise, WindowToggleMaximise } from '../../../wailsjs/runtime/runtime';
-import { WindowBlurEnabled } from '../../../wailsjs/go/main/App';
-import { types } from '../../../wailsjs/go/models';
+import { Browser, System, Window } from '@wailsio/runtime';
+import { App } from '@go/guiapp';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { BRAND } from '../lib/brand';
+import { useAppStore } from '../store/app-store';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import UpdateProgress from './UpdateProgress';
+import SpinningFanIcon from './SpinningFanIcon';
 
 const MAIN_TAB_ITEMS = [
   { id: 'status', titleKey: 'appShell.tabs.status', icon: LayoutGrid },
@@ -51,6 +52,13 @@ function readStoredSidebarExpanded(): boolean {
     return false;
   }
 }
+
+// framer-motion 只在这里装一次 LazyMotion，各标签页用 m（以 motion 名导入）共享。
+// 特性包在本模块求值时（启动骨架屏阶段）就开始加载，等界面真正出现时早已就绪，
+// 入场/退场动画与同步加载时一致；首屏 JS 里因此不再带 framer 的动画与布局引擎。
+const motionFeaturesPromise =
+  typeof window === 'undefined' ? null : import('../lib/motion-features').then((mod) => mod.default);
+const loadMotionFeatures = () => motionFeaturesPromise ?? import('../lib/motion-features').then((mod) => mod.default);
 
 const TAB_TRANSITION_ORDER: ActiveTab[] = [...MAIN_TAB_ITEMS.map((tab) => tab.id), ABOUT_TAB.id];
 
@@ -90,8 +98,6 @@ interface AppShellProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
   isConnected: boolean;
-  fanData: types.FanData | null;
-  temperature: types.TemperatureData | null;
   autoControl: boolean;
   error: string | null;
   bridgeWarning: string | null;
@@ -117,10 +123,21 @@ function getFanSpinDuration(rpm?: number) {
   return 1.35;
 }
 
-type WailsDragStyle = CSSProperties & { ['--wails-draggable']?: 'drag' | 'no-drag' };
+type WindowControlRegion = 'minimize' | 'maximize' | 'close';
+
+type WailsDragStyle = CSSProperties & {
+  ['--wails-draggable']?: 'drag' | 'no-drag';
+  // 把自绘按钮报告给 Windows 当作原生标题栏按钮（需 Go 侧开启 WebView2CompositionHosting）：
+  // 最大化按钮因此能弹出 Win11 贴靠布局。点击仍会转发回页面，onClick 照常触发。
+  ['--wails-non-client-region']?: WindowControlRegion;
+};
 
 const DRAG_STYLE: WailsDragStyle = { '--wails-draggable': 'drag' };
 const NO_DRAG_STYLE: WailsDragStyle = { '--wails-draggable': 'no-drag' };
+
+function windowControlStyle(region: WindowControlRegion): WailsDragStyle {
+  return { ...NO_DRAG_STYLE, '--wails-non-client-region': region };
+}
 
 /* ──────────────────────────────────────────────────────────────
  * TitleBar — slim, fixed at the very top of the window.
@@ -130,11 +147,13 @@ const NO_DRAG_STYLE: WailsDragStyle = { '--wails-draggable': 'no-drag' };
 function TitleBarButton({
   icon,
   label,
+  region,
   onClick,
   danger = false,
 }: {
   icon: ReactNode;
   label: string;
+  region: WindowControlRegion;
   onClick: () => void;
   danger?: boolean;
 }) {
@@ -143,7 +162,7 @@ function TitleBarButton({
       type="button"
       aria-label={label}
       title={label}
-      style={NO_DRAG_STYLE}
+      style={windowControlStyle(region)}
       onClick={(event) => {
         event.stopPropagation();
         onClick();
@@ -184,47 +203,53 @@ function TitleBar({
   onClose: () => void;
 }) {
   return (
-    <div
-      // z-[9999]：保证最小化/最大化/关闭三键始终高于 Dialog 遮罩（z-50）等弹层并可交互
-      className="glacier-titlebar pointer-events-auto absolute right-0 top-0 z-[9999] flex h-10 items-center justify-between bg-background transition-[left] duration-300 ease-out"
-      style={{ ...DRAG_STYLE, left: leftOffset }}
-      onDoubleClick={onToggleMaximise}
-    >
-      <div className="flex h-full min-w-0 flex-1 items-center px-3 pt-1">
-        {leftSlot}
+    <>
+      <div
+        className="glacier-titlebar pointer-events-auto absolute right-0 top-0 z-40 flex h-10 items-center bg-background pr-32 transition-[left] duration-300 ease-out"
+        style={{ ...DRAG_STYLE, left: leftOffset }}
+        onDoubleClick={onToggleMaximise}
+      >
+        <div className="flex h-full min-w-0 flex-1 items-center px-3 pt-1">
+          {leftSlot}
+        </div>
       </div>
-      <div className="flex h-full items-center gap-0.5 pr-1" style={NO_DRAG_STYLE}>
-        <TitleBarButton icon={<Minus className="h-3.5 w-3.5" />} label={minimizeLabel} onClick={onMinimise} />
+
+      {/* Keep only native window controls interactive above modal overlays. */}
+      <div
+        className="glacier-titlebar pointer-events-auto absolute right-0 top-0 z-[9999] flex h-10 items-center gap-0.5 bg-transparent pr-1"
+        style={NO_DRAG_STYLE}
+      >
+        <TitleBarButton icon={<Minus className="h-3.5 w-3.5" />} label={minimizeLabel} region="minimize" onClick={onMinimise} />
         <TitleBarButton
           icon={isMaximised ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
           label={isMaximised ? restoreLabel : maximizeLabel}
+          region="maximize"
           onClick={onToggleMaximise}
         />
-        <TitleBarButton icon={<X className="h-3.5 w-3.5" />} label={closeLabel} onClick={onClose} danger />
+        <TitleBarButton icon={<X className="h-3.5 w-3.5" />} label={closeLabel} region="close" onClick={onClose} danger />
       </div>
-    </div>
+    </>
   );
 }
 
 function StatusBadges({
   isConnected,
-  fanData,
-  temperature,
   autoControl,
   compact = false,
 }: {
   isConnected: boolean;
-  fanData: types.FanData | null;
-  temperature: types.TemperatureData | null;
   autoControl: boolean;
   compact?: boolean;
 }) {
   const { t } = useTranslation();
-  const fanSpinDuration = getFanSpinDuration(fanData?.currentRpm);
+  // 遥测直接从 store 取原始值：只有这两个数变化时才重渲染徽标，
+  // 不必让整个 AppShell 和当前标签页跟着每次推送一起刷新。
+  const currentRpm = useAppStore((state) => state.fanData?.currentRpm);
+  const maxTemp = useAppStore((state) => state.temperature?.maxTemp);
+  const fanSpinDuration = getFanSpinDuration(currentRpm);
   const baseClass = compact
     ? 'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium'
     : 'inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium';
-  const fanSpinStyle = fanSpinDuration ? { animationDuration: `${fanSpinDuration}s` } : undefined;
 
   return (
     <div
@@ -260,16 +285,14 @@ function StatusBadges({
       {isConnected && (
         <>
           <span className={clsx(baseClass, 'glacier-status-chip border-border bg-card font-semibold shadow-sm shadow-black/5')}>
-            <Thermometer className={clsx('h-3.5 w-3.5', getTempColor(temperature?.maxTemp))} />
-            <span className={clsx(getTempColor(temperature?.maxTemp))}>
-              {temperature?.maxTemp ?? '--'}°C
+            <Thermometer className={clsx('h-3.5 w-3.5', getTempColor(maxTemp))} />
+            <span className={clsx(getTempColor(maxTemp))}>
+              {maxTemp ?? '--'}°C
             </span>
           </span>
           <span className={clsx(baseClass, 'glacier-status-chip border-border bg-card font-semibold text-primary shadow-sm shadow-black/5')}>
-            <span className={clsx('inline-flex', fanSpinDuration && 'animate-spin')} style={fanSpinStyle}>
-              <Fan className="h-3.5 w-3.5" />
-            </span>
-            {fanData?.currentRpm ?? '--'} RPM
+            <SpinningFanIcon duration={fanSpinDuration} className="h-3.5 w-3.5" />
+            {currentRpm ?? '--'} RPM
           </span>
         </>
       )}
@@ -503,8 +526,6 @@ export default function AppShell({
   activeTab,
   onTabChange,
   isConnected,
-  fanData,
-  temperature,
   autoControl,
   error,
   bridgeWarning,
@@ -525,7 +546,7 @@ export default function AppShell({
 
   const syncWindowState = useCallback(async () => {
     try {
-      setIsMaximised(await WindowIsMaximised());
+      setIsMaximised(await Window.IsMaximised());
     } catch {
       setIsMaximised(false);
     }
@@ -537,9 +558,9 @@ export default function AppShell({
 
     const initializeWindowChrome = async () => {
       try {
-        const env = await Environment();
+        const env = await System.Environment();
         if (disposed) return;
-        const isWindows = env.platform === 'windows';
+        const isWindows = env.OS === 'windows';
         setIsWindowsChrome(isWindows);
         if (!isWindows) {
           setNativeBackdrop(false);
@@ -547,7 +568,7 @@ export default function AppShell({
           return;
         }
         try {
-          setNativeBackdrop(await WindowBlurEnabled());
+          setNativeBackdrop(await App.WindowBlurEnabled());
         } catch {
           setNativeBackdrop(true);
         }
@@ -576,13 +597,13 @@ export default function AppShell({
   }, [syncWindowState]);
 
   const handleToggleMaximise = useCallback(() => {
-    WindowToggleMaximise();
+    void Window.ToggleMaximise();
     scheduleWindowStateSync();
   }, [scheduleWindowStateSync]);
 
   const handleOpenRepository = useCallback(() => {
     try {
-      BrowserOpenURL(BRAND.repositoryUrl);
+      void Browser.OpenURL(BRAND.repositoryUrl);
     } catch {
       window.open(BRAND.repositoryUrl, '_blank', 'noopener,noreferrer');
     }
@@ -635,6 +656,7 @@ export default function AppShell({
   }, [activeTab]);
 
   return (
+    <LazyMotion features={loadMotionFeatures}>
     <div
       className={clsx(
         'glacier-shell relative flex h-dvh w-full overflow-hidden bg-background text-foreground',
@@ -650,10 +672,10 @@ export default function AppShell({
           closeLabel={t('appShell.titleBar.close')}
           isMaximised={isMaximised}
           leftOffset={sidebarWidth}
-          leftSlot={<StatusBadges isConnected={isConnected} fanData={fanData} temperature={temperature} autoControl={autoControl} compact />}
-          onMinimise={() => WindowMinimise()}
+          leftSlot={<StatusBadges isConnected={isConnected} autoControl={autoControl} compact />}
+          onMinimise={() => void Window.Minimise()}
           onToggleMaximise={handleToggleMaximise}
-          onClose={() => Quit()}
+          onClose={() => void Window.Close()}
         />
       )}
 
@@ -674,7 +696,7 @@ export default function AppShell({
                 style={NO_DRAG_STYLE}
               >
                 <img
-                  src="/brand/wordmark-light.png"
+                  src="/brand/wordmark-light.webp"
                   alt={BRAND.name}
                   draggable={false}
                   className={clsx(
@@ -683,7 +705,7 @@ export default function AppShell({
                   )}
                 />
                 <img
-                  src="/brand/wordmark-dark.png"
+                  src="/brand/wordmark-dark.webp"
                   alt={BRAND.name}
                   draggable={false}
                   className={clsx(
@@ -757,7 +779,7 @@ export default function AppShell({
             style={DRAG_STYLE}
           >
             <div className="mx-auto flex min-h-9 max-w-[1120px] min-[1536px]:max-w-[1280px] min-[1800px]:max-w-[1440px] min-[2400px]:max-w-[1560px] items-center justify-start gap-3" style={NO_DRAG_STYLE}>
-              <StatusBadges isConnected={isConnected} fanData={fanData} temperature={temperature} autoControl={autoControl} />
+              <StatusBadges isConnected={isConnected} autoControl={autoControl} />
             </div>
           </header>
         )}
@@ -821,7 +843,7 @@ export default function AppShell({
                 animate="center"
                 exit="exit"
                 data-page-reveal="cards"
-                className="w-full min-w-0 px-1 pb-2 will-change-transform"
+                className="w-full min-w-0 px-1 pb-2"
               >
                 {contentMap[activeTab]}
               </motion.div>
@@ -834,7 +856,10 @@ export default function AppShell({
         {/* 内容面板在 Windows 下已经从顶栏下沿开始，滚动条无需再避让顶栏 */}
         <OverlayScrollbar scrollRef={scrollRef} topOffset={6} />
         </div>
+        {/* 更新进度常驻此处：切标签页不会打断下载，也不会丢掉进度弹窗 */}
+        <UpdateProgress />
       </section>
     </div>
+    </LazyMotion>
   );
 }

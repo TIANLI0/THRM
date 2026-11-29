@@ -1,15 +1,16 @@
 'use client';
 
 // 风扇噪音测试向导：引导用户在安静环境下用麦克风实测 1000→4000 RPM
-// 的噪音曲线，结果可写入学习模式噪音档案，并可一键设置共振避噪区间。
+// 的噪音曲线，结果可写入学习模式噪音档案。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, ReferenceLine, ReferenceArea } from 'recharts';
 import { AudioLines, Check, Mic, Play, RotateCw, TriangleAlert, Volume2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import clsx from 'clsx';
-import { types } from '../../../wailsjs/go/models';
+import * as types from '@go/types';
 import { apiService } from '../services/api';
+import { holdCoreTelemetry } from '../hooks/useCoreEventSubscription';
 import {
   analyzeNoiseSamples,
   buildSweepSteps,
@@ -68,13 +69,13 @@ const NoiseTest = function NoiseTest({ open, onOpenChange, config, onConfigChang
   const [analysis, setAnalysis] = useState<NoiseAnalysis | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [applyProfileLoading, setApplyProfileLoading] = useState(false);
-  const [applyAvoidanceLoading, setApplyAvoidanceLoading] = useState(false);
   const [profileApplied, setProfileApplied] = useState(false);
-  const [avoidanceApplied, setAvoidanceApplied] = useState(false);
 
   const meterRef = useRef<NoiseMeter | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const recentLevelsRef = useRef<number[]>([]);
+  // 每次打开麦克风或清理时递增，异步返回时据此丢弃已经过期的结果。
+  const openSeqRef = useRef(0);
   const phaseRef = useRef<Phase>('intro');
   phaseRef.current = phase;
 
@@ -82,6 +83,7 @@ const NoiseTest = function NoiseTest({ open, onOpenChange, config, onConfigChang
   const envStable = envRangeDb <= ENV_STABLE_RANGE_DB;
 
   const cleanupMeter = useCallback(() => {
+    openSeqRef.current += 1;
     meterRef.current?.close();
     meterRef.current = null;
     recentLevelsRef.current = [];
@@ -99,31 +101,38 @@ const NoiseTest = function NoiseTest({ open, onOpenChange, config, onConfigChang
     setSamples([]);
     setAnalysis(null);
     setProfileApplied(false);
-    setAvoidanceApplied(false);
     setMicError(null);
   }, [cleanupMeter]);
 
   /* ── 麦克风打开与实时电平 ── */
 
   const openMeter = useCallback(async (deviceId: string) => {
+    const seq = ++openSeqRef.current;
     setMicError(null);
     setMeterReady(false);
     try {
       if (!meterRef.current) meterRef.current = new NoiseMeter();
-      await meterRef.current.open(deviceId || undefined);
+      const meter = meterRef.current;
+      await meter.open(deviceId || undefined);
+      // 等待期间对话框已关闭（meter 被清理）或又切换了麦克风：本次结果作废
+      if (seq !== openSeqRef.current || meterRef.current !== meter || !meter.isOpen) return;
       recentLevelsRef.current = [];
       setMeterReady(true);
     } catch (err) {
+      if (seq !== openSeqRef.current) return;
       setMicError(getErrorMessage(err));
     }
   }, []);
 
   const loadMics = useCallback(async () => {
+    const seq = openSeqRef.current;
     setMicLoading(true);
     setMicError(null);
     try {
       const list = await listMicrophones();
       setMics(list);
+      // 枚举（含权限弹窗）期间对话框已关闭或用户已手动选了麦克风：不再自动打开
+      if (seq !== openSeqRef.current) return;
       const preferred = list.find((m) => m.deviceId === selectedMic) ?? list[0];
       if (preferred) {
         setSelectedMic(preferred.deviceId);
@@ -180,10 +189,11 @@ const NoiseTest = function NoiseTest({ open, onOpenChange, config, onConfigChang
     const snapshot = captureFanState(config);
     const controller = new AbortController();
     abortRef.current = controller;
+    // 扫频靠核心的实时转速判断稳定，窗口被隐藏也不能让核心退回后台低频模式。
+    const releaseTelemetry = holdCoreTelemetry();
     setSamples([]);
     setAnalysis(null);
     setProfileApplied(false);
-    setAvoidanceApplied(false);
     setPhase('running');
 
     try {
@@ -216,6 +226,7 @@ const NoiseTest = function NoiseTest({ open, onOpenChange, config, onConfigChang
         toast.error(t('fanCurve.noiseTest.toast.restoreFailed'), { description: getErrorMessage(err) });
       } finally {
         setRestoring(false);
+        releaseTelemetry();
       }
     }
   }, [config, isConnected, t]);
@@ -253,33 +264,6 @@ const NoiseTest = function NoiseTest({ open, onOpenChange, config, onConfigChang
       toast.error(t('fanCurve.noiseTest.toast.applyFailed'), { description: getErrorMessage(err) });
     } finally {
       setApplyProfileLoading(false);
-    }
-  }, [analysis, config, onConfigChange, t]);
-
-  const applyResonanceAvoidance = useCallback(async () => {
-    if (!analysis?.resonance) return;
-    setApplyAvoidanceLoading(true);
-    try {
-      const existing = (config as unknown as { speedAvoidance?: Partial<types.SpeedAvoidanceConfig> }).speedAvoidance;
-      const nextAvoidance = types.SpeedAvoidanceConfig.createFrom({
-        enabled: true,
-        minRpm: analysis.resonance.startRpm,
-        maxRpm: analysis.resonance.endRpm,
-        marginRpm: existing?.marginRpm ?? 100,
-        emergencyBypassTemp: existing?.emergencyBypassTemp ?? 80,
-      });
-      const nextConfig = types.AppConfig.createFrom({ ...config, speedAvoidance: nextAvoidance });
-      await apiService.updateConfig(nextConfig);
-      onConfigChange(nextConfig);
-      setAvoidanceApplied(true);
-      toast.success(t('fanCurve.noiseTest.toast.avoidanceSaved', {
-        min: analysis.resonance.startRpm,
-        max: analysis.resonance.endRpm,
-      }));
-    } catch (err) {
-      toast.error(t('fanCurve.noiseTest.toast.applyFailed'), { description: getErrorMessage(err) });
-    } finally {
-      setApplyAvoidanceLoading(false);
     }
   }, [analysis, config, onConfigChange, t]);
 
@@ -508,20 +492,6 @@ const NoiseTest = function NoiseTest({ open, onOpenChange, config, onConfigChang
               >
                 {profileApplied ? t('fanCurve.noiseTest.done.profileApplied') : t('fanCurve.noiseTest.done.applyProfile')}
               </Button>
-              {analysis.resonance && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void applyResonanceAvoidance()}
-                  loading={applyAvoidanceLoading}
-                  disabled={avoidanceApplied}
-                  icon={avoidanceApplied ? <Check className="h-3.5 w-3.5" /> : <TriangleAlert className="h-3.5 w-3.5" />}
-                >
-                  {avoidanceApplied
-                    ? t('fanCurve.noiseTest.done.avoidanceApplied')
-                    : t('fanCurve.noiseTest.done.applyAvoidance', { min: analysis.resonance.startRpm, max: analysis.resonance.endRpm })}
-                </Button>
-              )}
             </div>
 
             <DialogFooter>

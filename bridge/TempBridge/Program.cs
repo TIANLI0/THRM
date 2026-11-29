@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
-using System.Management;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using System.Text;
@@ -31,9 +31,20 @@ namespace THRM.TempBridge
         public PowerSensor[] CpuPowerSensors { get; set; }
         public PowerSensor[] GpuPowerSensors { get; set; }
         public TemperatureGpuDevice[] GpuDevices { get; set; }
+        // OtherSensors 是 CPU/GPU 之外一切能读到的温度：内存、硬盘、主板、EC、
+        // 电源等。归属由 Key 前缀标明（memory/ storage/ board/ ...），与 cpu/ gpu/
+        // 是同一套约定，因此上层不需要再引入新的分类字段。
+        public TemperatureSensor[] OtherSensors { get; set; }
         public long UpdateTime { get; set; }
         public bool Success { get; set; }
         public string Error { get; set; }
+        // CPU 温度单独的故障说明。GPU 可读而 CPU 读不到时 Success 仍为 true
+        // （GPU 基准的控温依然成立），但界面必须能告诉用户 CPU 为什么是空的、
+        // 以及怎么修——否则只会看到一个没有任何解释的"无数据"。
+        public string CpuTempError { get; set; }
+        // 精简结果（见 TemperatureSelection.Compact）：CpuSensors 只含选中的传感器，
+        // GPU/功耗传感器清单与 GpuDevices 为 null。
+        public bool Compact { get; set; }
 
         public TemperatureData()
         {
@@ -41,11 +52,13 @@ namespace THRM.TempBridge
             SelectedGpuDevice = "auto";
             CpuModel = string.Empty;
             GpuModel = string.Empty;
+            CpuTempError = string.Empty;
             CpuSensors = Array.Empty<TemperatureSensor>();
             GpuSensors = Array.Empty<TemperatureSensor>();
             CpuPowerSensors = Array.Empty<PowerSensor>();
             GpuPowerSensors = Array.Empty<PowerSensor>();
             GpuDevices = Array.Empty<TemperatureGpuDevice>();
+            OtherSensors = Array.Empty<TemperatureSensor>();
             Error = string.Empty;
         }
     }
@@ -102,6 +115,16 @@ namespace THRM.TempBridge
         public string GpuSensor { get; set; }
         // 停用 GPU 监测：混合显卡笔记本上轮询 GPU 传感器会持续唤醒独显。
         public bool DisableGpu { get; set; }
+        // 扩展传感器：内存、硬盘、主板/EC 等 CPU 与 GPU 之外的温度源。
+        // 独立开关是因为它们要额外打开 SMART / SPD / Super I/O 通道，
+        // 对常驻后台的核心来说不是零成本，且个别机型上会与其他监控软件抢占 EC。
+        public bool ExtendedSensors { get; set; }
+        // 多选的 CPU 传感器（由上层取平均）。精简结果里只回传这些传感器。
+        public string[] CpuSensors { get; set; }
+        // 精简结果：只回传标量读数与 CpuSensors 选中的传感器，不序列化完整清单；
+        // 手动指定 GPU 时只刷新那一块 GPU。上层没有界面在看时使用。
+        // 旧版上层不发送该字段，默认 false，行为与以前完全一致。
+        public bool Compact { get; set; }
 
         public TemperatureSelection()
         {
@@ -110,6 +133,9 @@ namespace THRM.TempBridge
             CpuSensor = "auto";
             GpuSensor = "auto";
             DisableGpu = false;
+            ExtendedSensors = false;
+            CpuSensors = Array.Empty<string>();
+            Compact = false;
         }
     }
 
@@ -170,12 +196,25 @@ namespace THRM.TempBridge
         private const int MaxInitRetries = 3;
         private const int InitRetryDelayMs = 2000;
         private const int ConsecutiveFailuresBeforeReinit = 5;
-        private const int MaxReasonableTemperature = 150;
         private const int MemoryTrimIntervalSeconds = 60;
+
+        // CPU 温度依赖 PawnIO 驱动读取 MSR，没有可用的替代来源（Windows ACPI 温区不是
+        // CPU 核心温度，见 GetTemperatureDataUnsafe 中的说明）。因此读不到时唯一有意义的
+        // 指引就是修复 PawnIO 本身——THRM 自带安装包，可在应用内一键重装，不需要用户
+        // 自己去下载。
+        private const string PawnIoRemediationHint =
+            "CPU 温度依赖 PawnIO 驱动读取，请在 THRM 内点击“重装 PawnIO”（应用已自带安装包），完成后重启 THRM；" +
+            "若仍不可用，请关闭可能独占硬件传感器的其它监控软件（如 HWiNFO、AIDA64、Armoury Crate、LenovoLegionToolkit）后重试";
         private static Computer computer;
+        // UpdateVisitor 是无状态的，且所有遍历都在 lockObject 之下串行执行，
+        // 因此整个进程共用一个实例即可，不必每次采样都新建。
+        private static readonly UpdateVisitor updateVisitor = new UpdateVisitor();
         // 是否启用 GPU 硬件监控。停用时 LibreHardwareMonitor 完全不初始化 GPU
         // 子系统（NVAPI/NVML 等），避免混合显卡笔记本的独显被轮询唤醒。
         private static bool gpuMonitoringEnabled = true;
+        // 为避开会崩溃的 GPU 驱动接口而强制停用时，不允许监测设置再把 GPU 打开。
+        private static bool gpuMonitoringForcedOff = false;
+        private static bool extendedSensorsEnabled = false;
         private static bool running = true;
         private static readonly object lockObject = new object();
         private static Mutex singleInstanceMutex;
@@ -203,6 +242,17 @@ namespace THRM.TempBridge
 
             bool diagnosticMode = ShouldRunDiagnosticMode(args);
             bool pipeMode = ShouldRunPipeMode(args);
+
+            // 启动参数必须在首次 InitializeHardwareMonitor 之前生效：主程序的监测设置
+            // 要等第一条 GetTemperature 才送达，而 GPU 子系统的崩溃就发生在那之前。
+            if (HasArg(args, "--disable-gpu"))
+            {
+                gpuMonitoringEnabled = false;
+            }
+            if (HasArg(args, "--skip-intel-gcl"))
+            {
+                DisableIntelGcl();
+            }
 
             try
             {
@@ -401,6 +451,37 @@ namespace THRM.TempBridge
             return HasArg(args, "--pipe");
         }
 
+        /// <summary>
+        /// 让 LibreHardwareMonitor 跳过 Intel GCL（驱动自带的 ControlLib.dll）。
+        /// 部分机器上 IntelGcl.ctlEnumerateDevices 会在驱动内部触发 AccessViolation，
+        /// .NET 无法捕获这类异常，桥接进程会在握手前直接崩溃，连 CPU 温度都读不到。
+        /// 跳过 GCL 只损失 Intel 独显遥测，核显仍走 D3D 路径。LHM 没有公开开关，
+        /// 只能通过反射把 IsAvailable 置为 false；找不到时退化为停用整个 GPU 监测。
+        /// </summary>
+        static void DisableIntelGcl()
+        {
+            try
+            {
+                Type gclType = typeof(Computer).Assembly.GetType("LibreHardwareMonitor.Interop.IntelGcl", false);
+                PropertyInfo availableProperty = gclType?.GetProperty("IsAvailable", BindingFlags.Public | BindingFlags.Static);
+                if (availableProperty != null && availableProperty.CanWrite)
+                {
+                    availableProperty.SetValue(null, false);
+                    LogInitProgress("已按启动参数跳过 Intel GCL（ControlLib.dll）");
+                    return;
+                }
+
+                LogInitProgress("未找到 IntelGcl.IsAvailable，改为停用 GPU 监测以避开 Intel GCL");
+            }
+            catch (Exception ex)
+            {
+                LogInitProgress("跳过 Intel GCL 失败，改为停用 GPU 监测: " + ex.Message);
+            }
+
+            gpuMonitoringEnabled = false;
+            gpuMonitoringForcedOff = true;
+        }
+
         static bool HasArg(string[] args, string expected)
         {
             if (args == null || args.Length == 0)
@@ -455,7 +536,8 @@ namespace THRM.TempBridge
 
             if (computer == null)
             {
-                Console.WriteLine("- LibreHardwareMonitor 未初始化，已尝试使用 Windows 温区兜底读取 CPU 温度");
+                Console.WriteLine("- LibreHardwareMonitor 未初始化，无法读取 CPU 温度");
+                Console.WriteLine("- " + PawnIoRemediationHint);
                 if (!string.IsNullOrWhiteSpace(lastHardwareMonitorError))
                 {
                     Console.WriteLine("- 初始化信息: " + lastHardwareMonitorError);
@@ -538,15 +620,20 @@ namespace THRM.TempBridge
                     {
                         IsCpuEnabled = true,
                         IsGpuEnabled = gpuMonitoringEnabled,
-                        IsMemoryEnabled = false,
-                        IsMotherboardEnabled = false,
-                        IsControllerEnabled = false,
-                        IsNetworkEnabled = false,
-                        IsStorageEnabled = false
+                        // 内存 / 硬盘 / 主板 / EC / 电源：只有开了扩展传感器才打开。
+                        // 这几项要各自建立 SPD、SMART、Super I/O 通道，常驻后台时是实打实的
+                        // 开销；关掉时必须在 Computer 层面关，光是不读取并不能停止轮询。
+                        IsMemoryEnabled = extendedSensorsEnabled,
+                        IsMotherboardEnabled = extendedSensorsEnabled,
+                        IsControllerEnabled = extendedSensorsEnabled,
+                        IsStorageEnabled = extendedSensorsEnabled,
+                        IsPsuEnabled = extendedSensorsEnabled,
+                        IsBatteryEnabled = extendedSensorsEnabled,
+                        IsNetworkEnabled = false
                     };
 
                     computer.Open();
-                    computer.Accept(new UpdateVisitor());
+                    computer.Accept(updateVisitor);
 
                     // Verify we can actually read at least one temperature
                     if (HasAnyTemperatureSensor(computer))
@@ -637,7 +724,7 @@ namespace THRM.TempBridge
         {
             if (!PawnIo.IsInstalled)
             {
-                return "PawnIO 驱动未安装，LibreHardwareMonitor 的部分 CPU 传感器可能不可用；已继续使用 Windows 温区兜底";
+                return "PawnIO 驱动未安装，无法读取 CPU 温度：" + PawnIoRemediationHint;
             }
 
             // Check PawnIO driver service is running; start it only when stopped.
@@ -955,16 +1042,31 @@ namespace THRM.TempBridge
             var cpuSensors = new System.Collections.Generic.List<TemperatureSensor>();
             var cpuPowerSensors = new System.Collections.Generic.List<PowerSensor>();
             var gpuCandidates = new System.Collections.Generic.List<GpuCandidate>();
+            var otherSensors = new System.Collections.Generic.List<TemperatureSensor>();
             int gpuIndex = 0;
 
             try
             {
                 if (computer != null)
                 {
-                    computer.Accept(new UpdateVisitor());
+                    // 精简模式且手动指定了 GPU：只刷新那一块 GPU（CPU 与其它硬件照常刷新）。
+                    // 混合显卡笔记本上，刷新未选中的独显会不断把它从 D3cold 唤醒。
+                    // 自动选择要比较各 GPU 当前是否带有效温度传感器，GUI 的设备列表也要
+                    // 显示每块 GPU 的读数，这两种情况仍刷新全部 GPU。
+                    IHardware onlyGpu = selection.Compact ? FindSelectedGpuHardware(selection.GpuDevice) : null;
+                    UpdateHardware(onlyGpu);
 
                     foreach (IHardware hardware in computer.Hardware)
                     {
+                        string otherPrefix = OtherSensorPrefix(hardware.HardwareType);
+                        if (otherPrefix != null)
+                        {
+                            // 内存、硬盘、主板、EC、电源、电池……凡是 LibreHardwareMonitor
+                            // 能报出温度的都收进来。CollectTemperatureSensors 会递归子硬件，
+                            // 因此主板下面的 Super I/O、硬盘下面的各温区都不会漏。
+                            CollectTemperatureSensors(hardware, otherPrefix, hardware.Name ?? string.Empty, hardware.Name ?? string.Empty, otherSensors);
+                            continue;
+                        }
                         if (hardware.HardwareType == HardwareType.Cpu)
                         {
                             if (cpuSensors.Count == 0)
@@ -981,7 +1083,7 @@ namespace THRM.TempBridge
                             var sensors = new System.Collections.Generic.List<TemperatureSensor>();
                             var powerSensors = new System.Collections.Generic.List<PowerSensor>();
                             CollectTemperatureSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, sensors);
-                            CollectPowerSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, powerSensors);
+                            CollectPowerSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, powerSensors, MaxPlausibleGpuPowerWatts(hardware.Name));
                             gpuCandidates.Add(new GpuCandidate
                             {
                                 Key = BuildGpuDeviceKey(hardware, gpuIndex),
@@ -1006,28 +1108,22 @@ namespace THRM.TempBridge
                 lastHardwareMonitorError = ex.Message;
             }
 
-            if (cpuSensors.Count == 0)
-            {
-                var fallbackCpuSensor = TryReadWindowsCpuTemperatureSensor();
-                if (fallbackCpuSensor != null)
-                {
-                    cpuSensors.Add(fallbackCpuSensor);
-                    if (string.IsNullOrWhiteSpace(cpuModel))
-                    {
-                        cpuModel = "Windows Thermal Zone";
-                    }
-                }
-            }
+            // 这里刻意没有"兜底"读取 CPU 温度。Windows 温区（ACPI _TZ，无论经性能计数器
+            // 还是 WMI MSAcpi_ThermalZoneTemperature 读取）报的是主板/外壳温区，不是 CPU
+            // 核心温度：多数笔记本上它要么恒定不变、要么比真实核心温度低十几度。拿它去驱动
+            // 风扇曲线只会得到错误的转速，还会把"PawnIO 没装好"这个真正的问题伪装成正常读数，
+            // 让用户永远看不到可以一键修复的提示。读不到就如实报错。
 
             var selectedGpu = SelectGpuCandidate(gpuCandidates, selection.GpuDevice, selection.GpuSensor);
             var gpuSensors = selectedGpu != null ? selectedGpu.Sensors : new System.Collections.Generic.List<TemperatureSensor>();
             var gpuPowerSensors = selectedGpu != null ? selectedGpu.PowerSensors : new System.Collections.Generic.List<PowerSensor>();
             gpuModel = selectedGpu != null ? selectedGpu.Model : string.Empty;
 
-            int cpuTemp = SelectTemperature(cpuSensors, selection.CpuSensor, new[] { "Average", "Package", "Tctl", "Tdie", "Core", "Windows" });
+            // "Windows" 曾用于匹配已移除的 "Windows Thermal Zone" 兜底传感器，不再需要。
+            int cpuTemp = SelectTemperature(cpuSensors, selection.CpuSensor, new[] { "Average", "Package", "Tctl", "Tdie", "Core" });
             int gpuTemp = SelectTemperature(gpuSensors, selection.GpuSensor, new[] { "Average", "GPU Core", "Core", "Edge", "Junction", "Hot Spot", "Temperature" });
-            double cpuPower = SelectPower(cpuPowerSensors, new[] { "Package", "CPU Package", "PPT", "Power" });
-            double gpuPower = SelectPower(gpuPowerSensors, new[] { "GPU Power", "Board Power", "Total Graphics Power", "Power" });
+            double cpuPower = SelectPower(cpuPowerSensors, new[] { "CPU Package", "Package", "Package Power", "CPU PPT", "PPT" }, allowFallbackToFirst: false);
+            double gpuPower = SelectPower(gpuPowerSensors, new[] { "GPU Power", "Board Power", "Total Graphics Power", "Power" }, allowFallbackToFirst: true);
 
             result.CpuTemp = cpuTemp;
             result.GpuTemp = gpuTemp;
@@ -1038,18 +1134,38 @@ namespace THRM.TempBridge
             result.SelectedGpuDevice = selectedGpu != null ? selectedGpu.Key : selection.GpuDevice;
             result.CpuModel = cpuModel;
             result.GpuModel = gpuModel;
-            result.CpuSensors = cpuSensors.ToArray();
-            result.GpuSensors = gpuSensors.ToArray();
-            result.CpuPowerSensors = cpuPowerSensors.ToArray();
-            result.GpuPowerSensors = gpuPowerSensors.ToArray();
-            result.GpuDevices = gpuCandidates.Select(candidate => new TemperatureGpuDevice
+            result.OtherSensors = otherSensors.ToArray();
+            if (selection.Compact)
             {
-                Key = candidate.Key,
-                Name = candidate.Model,
-                Vendor = candidate.Vendor,
-                Sensors = candidate.Sensors != null ? candidate.Sensors.ToArray() : Array.Empty<TemperatureSensor>(),
-                PowerSensors = candidate.PowerSensors != null ? candidate.PowerSensors.ToArray() : Array.Empty<PowerSensor>()
-            }).ToArray();
+                // 标量读数与完整模式走同一条路径算出，完全一致；清单只回传多传感器平均
+                // 要用的 CPU 传感器，其余由上层用最近一次完整结果回填。
+                result.Compact = true;
+                result.CpuSensors = FilterSelectedSensors(cpuSensors, selection.CpuSensors);
+                result.GpuSensors = null;
+                result.CpuPowerSensors = null;
+                result.GpuPowerSensors = null;
+                result.GpuDevices = null;
+            }
+            else
+            {
+                result.CpuSensors = cpuSensors.ToArray();
+                result.GpuSensors = gpuSensors.ToArray();
+                result.CpuPowerSensors = cpuPowerSensors.ToArray();
+                result.GpuPowerSensors = gpuPowerSensors.ToArray();
+                result.GpuDevices = gpuCandidates.Select(candidate => new TemperatureGpuDevice
+                {
+                    Key = candidate.Key,
+                    Name = candidate.Model,
+                    Vendor = candidate.Vendor,
+                    Sensors = candidate.Sensors != null ? candidate.Sensors.ToArray() : Array.Empty<TemperatureSensor>(),
+                    PowerSensors = candidate.PowerSensors != null ? candidate.PowerSensors.ToArray() : Array.Empty<PowerSensor>()
+                }).ToArray();
+            }
+
+            // CPU 读不到就单独上报，哪怕 GPU 正常、整体 Success 仍为 true。
+            // 没有这一条，"GPU 可读 + CPU 为空"会被当成完全正常的一次采样，
+            // 用户只看到 CPU 显示"无数据"，却得不到任何原因和修复入口。
+            result.CpuTempError = cpuTemp == 0 ? BuildCpuTemperatureError(hardwareError) : string.Empty;
 
             if (cpuTemp == 0 && gpuTemp == 0)
             {
@@ -1065,6 +1181,103 @@ namespace THRM.TempBridge
             return result;
         }
 
+        static bool IsGpuHardware(HardwareType hardwareType)
+        {
+            return hardwareType == HardwareType.GpuNvidia ||
+                   hardwareType == HardwareType.GpuAmd ||
+                   hardwareType == HardwareType.GpuIntel;
+        }
+
+        // FindSelectedGpuHardware 在刷新传感器之前按设备 key 找出手动指定的 GPU。
+        // key 只由硬件类型、GPU 枚举序号与名称构成（与 GetTemperatureDataUnsafe 的编号
+        // 方式相同），不依赖传感器读数。"auto" 或找不到时返回 null，表示刷新全部 GPU。
+        static IHardware FindSelectedGpuHardware(string selectedDeviceKey)
+        {
+            if (computer == null || string.IsNullOrWhiteSpace(selectedDeviceKey) ||
+                string.Equals(selectedDeviceKey, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            int gpuIndex = 0;
+            foreach (IHardware hardware in computer.Hardware)
+            {
+                if (!IsGpuHardware(hardware.HardwareType))
+                {
+                    continue;
+                }
+                if (string.Equals(BuildGpuDeviceKey(hardware, gpuIndex), selectedDeviceKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    return hardware;
+                }
+                gpuIndex++;
+            }
+            return null;
+        }
+
+        // UpdateHardware 刷新传感器读数。onlyGpu 为 null 时与 computer.Accept(updateVisitor)
+        // 完全相同；否则跳过其余 GPU（它们的读数在本次结果里不会被用到）。
+        static void UpdateHardware(IHardware onlyGpu)
+        {
+            if (onlyGpu == null)
+            {
+                computer.Accept(updateVisitor);
+                return;
+            }
+
+            foreach (IHardware hardware in computer.Hardware)
+            {
+                if (IsGpuHardware(hardware.HardwareType) && !ReferenceEquals(hardware, onlyGpu))
+                {
+                    continue;
+                }
+                hardware.Accept(updateVisitor);
+            }
+        }
+
+        // FilterSelectedSensors 保留 key 命中所选列表的传感器（保持原顺序）。上层按 key
+        // 不区分大小写匹配求平均，这里宁可多留也不能漏掉，否则平均值会与完整结果不同。
+        static TemperatureSensor[] FilterSelectedSensors(System.Collections.Generic.List<TemperatureSensor> sensors, string[] selectedKeys)
+        {
+            if (sensors == null || sensors.Count == 0 || selectedKeys == null || selectedKeys.Length == 0)
+            {
+                return Array.Empty<TemperatureSensor>();
+            }
+
+            var selected = new System.Collections.Generic.List<TemperatureSensor>();
+            foreach (var sensor in sensors)
+            {
+                if (sensor == null)
+                {
+                    continue;
+                }
+                foreach (string key in selectedKeys)
+                {
+                    if (key == null)
+                    {
+                        continue;
+                    }
+                    if (string.Equals(sensor.Key, key, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals((sensor.Key ?? string.Empty).ToLowerInvariant(), key.ToLowerInvariant(), StringComparison.Ordinal))
+                    {
+                        selected.Add(sensor);
+                        break;
+                    }
+                }
+            }
+            return selected.ToArray();
+        }
+
+        static string BuildCpuTemperatureError(string hardwareError)
+        {
+            string detail = !string.IsNullOrWhiteSpace(hardwareError) ? hardwareError : lastHardwareMonitorError;
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                return "未读取到 CPU 温度（硬件监控信息: " + detail + "）；" + PawnIoRemediationHint;
+            }
+            return "未读取到 CPU 温度；" + PawnIoRemediationHint;
+        }
+
         static string BuildTemperatureReadError(string hardwareError)
         {
             var parts = new System.Collections.Generic.List<string>();
@@ -1076,158 +1289,8 @@ namespace THRM.TempBridge
                 parts.Add("硬件监控信息: " + detail);
             }
 
-            parts.Add("已尝试 Windows 温区兜底；可重新初始化温度监控，或安装/更新 PawnIO 并关闭可能独占硬件传感器的软件");
+            parts.Add(PawnIoRemediationHint);
             return string.Join("；", parts.ToArray());
-        }
-
-        static TemperatureSensor TryReadWindowsCpuTemperatureSensor()
-        {
-            int temp = TryReadPerformanceCounterCpuTemperature();
-            if (temp > 0)
-            {
-                return new TemperatureSensor
-                {
-                    Key = "cpu/windows/thermal-zone",
-                    Name = "Windows Thermal Zone",
-                    Value = temp,
-                };
-            }
-
-            temp = TryReadWmiCpuTemperature();
-            if (temp > 0)
-            {
-                return new TemperatureSensor
-                {
-                    Key = "cpu/windows/wmi-thermal-zone",
-                    Name = "Windows WMI Thermal Zone",
-                    Value = temp,
-                };
-            }
-
-            return null;
-        }
-
-        static int TryReadPerformanceCounterCpuTemperature()
-        {
-            const string categoryName = "Thermal Zone Information";
-            const string counterName = "Temperature";
-            string[] preferredInstances = new[] { @"\_TZ.THRM", "_TZ.THRM", "THRM" };
-
-            foreach (string instance in preferredInstances)
-            {
-                int temp = TryReadTemperatureCounter(categoryName, counterName, instance);
-                if (temp > 0)
-                {
-                    return temp;
-                }
-            }
-
-            try
-            {
-                if (!PerformanceCounterCategory.Exists(categoryName))
-                {
-                    return 0;
-                }
-
-                var category = new PerformanceCounterCategory(categoryName);
-                foreach (string instance in category.GetInstanceNames())
-                {
-                    int temp = TryReadTemperatureCounter(categoryName, counterName, instance);
-                    if (temp > 0)
-                    {
-                        return temp;
-                    }
-                }
-            }
-            catch
-            {
-            }
-
-            return 0;
-        }
-
-        static int TryReadTemperatureCounter(string categoryName, string counterName, string instanceName)
-        {
-            try
-            {
-                using (var counter = new PerformanceCounter(categoryName, counterName, instanceName, true))
-                {
-                    return NormalizeCounterTemperature(counter.NextValue());
-                }
-            }
-            catch
-            {
-                return 0;
-            }
-        }
-
-        static int TryReadWmiCpuTemperature()
-        {
-            int best = 0;
-            try
-            {
-                using (var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
-                {
-                    foreach (ManagementObject obj in searcher.Get())
-                    {
-                        using (obj)
-                        {
-                            object value = obj["CurrentTemperature"];
-                            if (value == null)
-                            {
-                                continue;
-                            }
-
-                            int temp = NormalizeWmiTemperature(Convert.ToDouble(value));
-                            if (temp > best)
-                            {
-                                best = temp;
-                            }
-                        }
-                    }
-                }
-            }
-            catch
-            {
-            }
-
-            return best;
-        }
-
-        static int NormalizeCounterTemperature(double raw)
-        {
-            if (raw <= 0)
-            {
-                return 0;
-            }
-
-            double celsius = raw;
-            if (raw > 1000)
-            {
-                celsius = (raw / 10.0) - 273.15;
-            }
-            else if (raw > 200)
-            {
-                celsius = raw - 273.15;
-            }
-
-            return NormalizeCelsius(celsius);
-        }
-
-        static int NormalizeWmiTemperature(double raw)
-        {
-            if (raw <= 0)
-            {
-                return 0;
-            }
-
-            return NormalizeCelsius((raw / 10.0) - 273.15);
-        }
-
-        static int NormalizeCelsius(double celsius)
-        {
-            int rounded = (int)Math.Round(celsius);
-            return rounded > 0 && rounded < MaxReasonableTemperature ? rounded : 0;
         }
 
         static TemperatureData GetTemperatureData(TemperatureSelection selection)
@@ -1236,12 +1299,15 @@ namespace THRM.TempBridge
             {
                 // GPU 监测开关变化时重建硬件监控实例：只有在 Computer 层面关闭
                 // IsGpuEnabled 才能真正停止 NVAPI/NVML 轮询，避免独显被持续唤醒。
-                bool wantGpu = selection == null || !selection.DisableGpu;
-                if (wantGpu != gpuMonitoringEnabled)
+                bool wantGpu = !gpuMonitoringForcedOff && (selection == null || !selection.DisableGpu);
+                bool wantExtended = selection != null && selection.ExtendedSensors;
+                if (wantGpu != gpuMonitoringEnabled || wantExtended != extendedSensorsEnabled)
                 {
+                    LogInitProgress(string.Format("监测范围切换（GPU={0} 扩展传感器={1}），重建硬件监控实例",
+                        wantGpu ? "启用" : "停用", wantExtended ? "启用" : "停用"));
                     gpuMonitoringEnabled = wantGpu;
-                    LogInitProgress(string.Format("GPU 监测开关切换为 {0}，重建硬件监控实例", wantGpu ? "启用" : "停用"));
-                    CloseComputerSafely("gpu-monitoring-toggle");
+                    extendedSensorsEnabled = wantExtended;
+                    CloseComputerSafely("monitoring-scope-toggle");
                     InitializeHardwareMonitor();
                 }
 
@@ -1277,6 +1343,35 @@ namespace THRM.TempBridge
                 }
 
                 return result;
+            }
+        }
+
+        // OtherSensorPrefix 给 CPU/GPU 之外的硬件类别一个稳定的 Key 前缀。
+        // 返回 null 表示"这类硬件由专门的分支处理，或者不该收集"。
+        // 前缀同时充当上层的分组标识，沿用 cpu/ gpu/ 那一套约定。
+        static string OtherSensorPrefix(HardwareType hardwareType)
+        {
+            switch (hardwareType)
+            {
+                case HardwareType.Memory:
+                    return "memory";
+                case HardwareType.Storage:
+                    return "storage";
+                case HardwareType.Motherboard:
+                case HardwareType.SuperIO:
+                    return "board";
+                case HardwareType.EmbeddedController:
+                    return "ec";
+                case HardwareType.Cooler:
+                    return "cooler";
+                case HardwareType.Psu:
+                    return "psu";
+                case HardwareType.Battery:
+                    return "battery";
+                default:
+                    // CPU 与各家 GPU 有各自的分支（要挑主温度、功耗、设备列表），
+                    // Network/PowerMonitor 没有温度可读。
+                    return null;
             }
         }
 
@@ -1316,7 +1411,29 @@ namespace THRM.TempBridge
                 }
         }
 
-        static void CollectPowerSensors(IHardware hardware, string devicePrefix, string keyPath, string displayPath, System.Collections.Generic.List<PowerSensor> sensors)
+        // 读数上限只用来剔除物理上不可能的值，不是功耗墙。
+        const double MaxPlausiblePowerWatts = 2000;
+        // 笔记本独显的整卡功耗（含 Dynamic Boost）目前不超过 200 W，留出余量。
+        // 桌面卡（5090 可到 600 W）不能套用这个上限。
+        const double MaxPlausibleLaptopGpuPowerWatts = 250;
+
+        // MaxPlausibleGpuPowerWatts 返回该 GPU 读数的可信上限。
+        //
+        // 混合输出的笔记本上，独显刚从 D3cold 唤醒时 NVML 的 nvmlDeviceGetPowerUsage
+        // 会返回垃圾值，例如 RTX 4080 Laptop 报出 593 W（issue #41）。NVIDIA 移动版
+        // 的型号名一律带 "Laptop"，凭它就能认出这类读数；剔除后界面显示 "--"，
+        // 而不是一个离谱的数字，也不会污染历史曲线与散热收益统计。
+        static double MaxPlausibleGpuPowerWatts(string gpuName)
+        {
+            if (!string.IsNullOrEmpty(gpuName) &&
+                gpuName.IndexOf("Laptop", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return MaxPlausibleLaptopGpuPowerWatts;
+            }
+            return MaxPlausiblePowerWatts;
+        }
+
+        static void CollectPowerSensors(IHardware hardware, string devicePrefix, string keyPath, string displayPath, System.Collections.Generic.List<PowerSensor> sensors, double maxWatts = MaxPlausiblePowerWatts)
         {
             foreach (ISensor sensor in hardware.Sensors)
             {
@@ -1326,7 +1443,7 @@ namespace THRM.TempBridge
                 }
 
                 double watts = Math.Round(sensor.Value.Value, 1);
-                if (watts <= 0 || watts > 2000)
+                if (watts <= 0 || watts > maxWatts)
                 {
                     continue;
                 }
@@ -1348,7 +1465,7 @@ namespace THRM.TempBridge
                 string subDisplayPath = string.IsNullOrEmpty(displayPath)
                     ? (subHardware.Name ?? string.Empty)
                     : displayPath + " / " + (subHardware.Name ?? string.Empty);
-                CollectPowerSensors(subHardware, devicePrefix, subKeyPath, subDisplayPath, sensors);
+                CollectPowerSensors(subHardware, devicePrefix, subKeyPath, subDisplayPath, sensors, maxWatts);
             }
         }
 
@@ -1381,22 +1498,46 @@ namespace THRM.TempBridge
                 return sensors[0].Value;
             }
 
-        static double SelectPower(System.Collections.Generic.IReadOnlyList<PowerSensor> sensors, string[] preferredSensorNames)
+        static double SelectPower(System.Collections.Generic.IReadOnlyList<PowerSensor> sensors, string[] preferredSensorNames, bool allowFallbackToFirst)
         {
             if (sensors == null || sensors.Count == 0)
             {
                 return 0;
             }
 
-            foreach (var sensor in sensors)
+            // 按关键字优先级逐个匹配（而不是“命中任一关键字的第一个传感器”），
+            // 保证权威的包级传感器优先于泛化名称；同时跳过 "*Limit"（那是功耗上限
+            // 常量，例如 PPT Limit，并非实时读数）。
+            if (preferredSensorNames != null)
             {
-                if (ContainsAnyKeyword(sensor.Name, preferredSensorNames))
+                foreach (string keyword in preferredSensorNames)
                 {
-                    return sensor.Value;
+                    if (string.IsNullOrEmpty(keyword))
+                    {
+                        continue;
+                    }
+
+                    foreach (var sensor in sensors)
+                    {
+                        if (sensor == null || string.IsNullOrEmpty(sensor.Name))
+                        {
+                            continue;
+                        }
+
+                        if (sensor.Name.IndexOf("Limit", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            continue;
+                        }
+
+                        if (sensor.Name.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            return sensor.Value;
+                        }
+                    }
                 }
             }
 
-            return sensors[0].Value;
+            return allowFallbackToFirst ? sensors[0].Value : 0;
         }
 
         static GpuCandidate SelectGpuCandidate(System.Collections.Generic.IReadOnlyList<GpuCandidate> candidates, string selectedDeviceKey, string selectedSensorKey)

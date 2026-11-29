@@ -31,7 +31,7 @@
 | 系统托盘 | `fyne.io/systray` v1.12 | 托盘图标 |
 | 全局热键 | `golang.design/x/hotkey` v0.6 | 快捷键 |
 | IPC | Windows 命名管道 / Unix 域套接字 | Core ↔ GUI 通信 |
-| 日志 | `go.uber.org/zap` + `lumberjack` | 结构化日志 + 轮转 |
+| 日志 | `go.uber.org/zap` + systemd journal | 结构化系统日志，无 root 写盘依赖 |
 | 系统信息 | `shirou/gopsutil` v4 | 传感器读取 |
 | 通知 | `gen2brain/beeep` | 桌面通知 |
 
@@ -79,10 +79,10 @@ THRM 项目已通过 Go 构建标签实现了部分平台分离，**15 个 `*_ot
 
 ```
 THRM/
-├── main.go                          # GUI 入口 (Wails)
-├── app.go                           # Wails 绑定表面
+├── main.go                          # GUI 入口 (Wails v3)
 ├── cmd/core/main.go                 # 核心服务入口
-├── wails.json                       # Wails 配置
+├── build/config.yml                 # Wails v3 项目配置（版本号唯一来源）
+├── Taskfile.yml                     # wails3 task 构建任务
 ├── themes_embed.go                  # 主题嵌入
 ├── go.mod / go.sum                  # Go 模块
 │
@@ -145,7 +145,7 @@ THRM/
 │   │   ├── ipc.go                   # ✅ JSON-line RPC 协议（跨平台）
 │   │   ├── transport_windows.go     # ❌ 不复制（命名管道）
 │   │   └── transport_other.go       # ✅ Unix 域套接字已实现
-│   ├── logger/                      # ✅ 日志（zap + lumberjack）
+│   ├── logger/                      # ✅ 日志（zap + systemd journal）
 │   ├── notifier/                    # ✅ 桌面通知（beeep，跨平台）
 │   ├── plugins/
 │   │   ├── plugin.go                # ✅ 插件接口
@@ -183,20 +183,19 @@ THRM/
 │   └── src/
 │       ├── app/                     # UI 页面和组件
 │       ├── components/ui/           # shadcn/ui 组件
-│       ├── locales/                 # ✅ 国际化翻译（zh-CN, en-US, ja-JP）
-│       └── wailsjs/                 # Wails JS 运行时绑定
+│       ├── locales/                 # ✅ 国际化翻译（zh-CN, en-US, ja-JP, ko-KR）
+│   └── bindings/                    # wails3 generate bindings 生成的强类型绑定
 │
 ├── bridge/TempBridge/Program.cs     # ❌ C# 温度桥接（需完全替代）
 ├── themes/                          # ✅ 主题文件
-├── ota/                             # ⚠️ BS2PRO 固件（按需保留）
+├── ota/                             # ⚠️ BS2PRO 固件（本地分析用，已不随仓库分发）
 ├── docs/
 │   └── bs2pro-ota-ble-commands.md   # ✅ 协议参考文档
 ├── scripts/                         # ⚠️ 含 HID/BLE 抓包数据（参考用）
 ├── build/                           # ❌ Windows 构建产物
 ├── build.bat                        # ❌ Windows 批处理
 ├── build_bridge.bat                 # ❌ Windows 桥接构建
-├── BS2PRO-Controller.sln            # ❌ VS 解决方案
-└── lib/                             # ❌ LibreHardwareMonitorLib.dll
+└── BS2PRO-Controller.sln            # ❌ VS 解决方案
 ```
 
 图例：✅ 可直接复用 | ⚠️ 需小幅修改 | ❌ 需实现或替换
@@ -293,7 +292,7 @@ sudo apt install libhidapi-dev
 sudo apt install bluez
 
 # Wails v2 Linux 前端 (WebKit2GTK)
-sudo apt install libgtk-3-dev libwebkit2gtk-4.0-dev
+sudo apt install libgtk-4-dev libwebkitgtk-6.0-dev
 
 # Node.js / Bun（用于构建前端）
 curl -fsSL https://bun.sh/install | bash
@@ -336,7 +335,11 @@ nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader
 | `THRM/internal/config/config.go` | `internal/config/` |
 | `THRM/internal/config/fan_feature_defaults.go` | `internal/config/` |
 
-配置路径使用 `os.UserHomeDir()`，Linux 下自动解析为 `~/.thrm/config.json`。**零修改**。
+Linux 配置遵循 XDG Base Directory 规范：优先
+`$XDG_CONFIG_HOME/thrm/config.json`，未设置时使用
+`~/.config/thrm/config.json`。旧 `~/.thrm` 与 `.bs2pro-controller` 配置会自动迁移。
+温度历史等非配置状态写入 `$XDG_STATE_HOME/thrm`（默认
+`~/.local/state/thrm`），不会回退写安装目录。
 
 ### 任务 1.4：前端
 
@@ -359,7 +362,11 @@ nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader
 |--------|---------|
 | `THRM/internal/logger/` 全部文件 | `internal/logger/` |
 
-zap + lumberjack 均为纯 Go 跨平台库。
+Linux 后端通过 Journal Native Protocol 写入 systemd journal，使用
+`SYSLOG_IDENTIFIER=thrm`（GUI）和 `SYSLOG_IDENTIFIER=thrm-core`（核心）区分进程。
+它不创建 `/var/log` 或安装目录日志，因此普通用户运行不需要 root；journal 不可用时
+回退到 stderr 与 `$XDG_STATE_HOME/thrm/logs` 的轮转文件。Windows 后端仍使用
+lumberjack 轮转文件。
 
 ### 任务 1.7：风扇曲线和智能控制
 
@@ -413,7 +420,7 @@ require (
     go.uber.org/zap v1.28.0
     gopkg.in/natefinch/lumberjack.v2 v2.2.1
     github.com/gen2brain/beeep v0.11.2
-    github.com/wailsapp/wails/v2 v2.12.0
+    github.com/wailsapp/wails/v3 v3.0.0
 )
 ```
 
@@ -422,7 +429,7 @@ require (
 | 排除的依赖 | 原因 |
 |-----------|------|
 | `github.com/Microsoft/go-winio` | Windows 命名管道（仅 `transport_windows.go` 使用） |
-| `github.com/wailsapp/go-webview2` | Windows WebView2（Linux 用 WebKit2GTK） |
+| `github.com/wailsapp/go-webview2` | Windows WebView2（Linux 用 WebKitGTK 6.0） |
 | `github.com/jchv/go-winloader` | Windows PE 加载器 |
 | `github.com/saltosystems/winrt-go` | Windows Runtime 绑定 |
 | `github.com/go-ole/go-ole` | Windows OLE/COM |
@@ -1008,43 +1015,26 @@ func (m *Manager) Stop() {
 **改动**：
 
 1. **图标格式**：将 `//go:embed icon.ico` 改为 `//go:embed icon.png`（准备一个 PNG 图标）
-2. **崩溃日志**：需新建 `cmd/core/fatal_log_linux.go`
+2. **崩溃日志**：新建 `cmd/core/fatal_log_linux.go`，保留标准流交给 journal/服务管理器
 
 ```go
 //go:build linux
 
 package main
 
-import (
-    "os"
-    "path/filepath"
-    "time"
-)
+import "runtime/debug"
 
 func setupFatalOutput() (func(), string) {
-    // 获取可执行文件目录
-    exePath, _ := os.Executable()
-    logDir := filepath.Join(filepath.Dir(exePath), "logs")
-    os.MkdirAll(logDir, 0755)
-
-    logFile := filepath.Join(logDir, time.Now().Format("2006-01-02")+"-core.log")
-    f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-    if err != nil {
-        return func() {}, ""
-    }
-
-    // 重定向 stderr 和 stdout
-    oldStderr := os.Stderr
-    oldStdout := os.Stdout
-    os.Stderr = f
-    os.Stdout = f
-
-    return func() {
-        os.Stderr = oldStderr
-        os.Stdout = oldStdout
-        f.Close()
-    }, logFile
+	debug.SetTraceback("all")
+	return func() {}, ""
 }
+```
+
+应用捕获到的 panic 通过 Zap 写入 `thrm-core` journal 或 XDG fallback 日志；logger
+尚未初始化时由 stderr 兜底。查看两个进程的 journal 日志：
+
+```bash
+journalctl --identifier=thrm --identifier=thrm-core --since today
 ```
 
 3. **信号处理**：`syscall.SIGINT, syscall.SIGTERM` 在 Linux 上不变，无需修改。
@@ -1233,30 +1223,11 @@ func EnsureCoreServiceRunning() bool {
 
 ### 任务 5.5：Wails 配置文件
 
-**文件**：`wails.json`
+**文件**：`build/config.yml`
 
-```json
-{
-    "name": "thrm",
-    "outputfilename": "thrm",
-    "frontend:install": "bun install",
-    "frontend:build": "bun run build",
-    "frontend:dev:watcher": "bun run dev",
-    "frontend:dev:serverUrl": "http://localhost:5173",
-    "author": {
-        "name": "",
-        "email": ""
-    },
-    "info": {
-        "productVersion": "4.0.0-linux",
-        "companyName": "",
-        "productName": "THRM Fan Control",
-        "comments": "Linux port of THRM"
-    }
-}
-```
-
-**移除**：`"nsisType": "multiple"`（NSIS 是 Windows 安装包工具）。
+迁移到 Wails v3 后不再有 `wails.json`：产品信息与版本号写在 `build/config.yml` 的 `info` 段，
+`dev_mode` 段驱动 `wails3 dev`，构建步骤见仓库根目录的 `Taskfile.yml`（`wails3 task build`）。
+Linux 默认链接 GTK4 + WebKitGTK 6.0；老发行版可传 `EXTRA_TAGS=gtk3` 改用 GTK3 栈（Wails v3.1 前可用）。
 
 ### 任务 5.6：构建脚本
 
@@ -1338,6 +1309,19 @@ sudo udevadm trigger
 echo "Installation complete."
 echo "You can now run 'thrm' from your application menu or terminal."
 ```
+
+### 任务 5.8：Arch Linux 软件包
+
+仓库根目录的 `PKGBUILD` 直接打包 `build/thrm` 与 `build/thrm-core`，因此在 CI
+已经完成构建后不再下载旧 release，也不需要在 Arch 打包环境中安装 Go 或 Bun：
+
+```bash
+makepkg -f
+sudo pacman -U ./thrm-bin-*.pkg.tar.zst
+```
+
+软件包使用 `/usr/bin`、`/usr/lib/udev/rules.d` 与 `/usr/share` 标准布局；运行时
+配置/状态写 XDG 用户目录，日志优先写 journal，不创建 `/opt/thrm` 或 `/var/log/thrm`。
 
 ---
 
@@ -1464,7 +1448,6 @@ CGO_ENABLED=1 go build ...
 | `build_bridge.bat` | Windows 批处理脚本 |
 | `build.bat` | Windows 批处理脚本 |
 | `build/` 目录 | Windows 构建产物 |
-| `lib/LibreHardwareMonitorLib.dll` | Windows DLL |
 | `BS2PRO-Controller.sln` | Visual Studio 解决方案文件 |
 | 所有 `*_windows.go` 文件 | Windows 专有实现，不应出现在 Linux 二进制中 |
 | `cmd/core/fatal_log_windows.go` | Windows 专有崩溃日志（需新建 `fatal_log_linux.go`） |

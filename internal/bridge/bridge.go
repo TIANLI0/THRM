@@ -3,6 +3,7 @@ package bridge
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TIANLI0/THRM/internal/appmeta"
@@ -35,6 +37,36 @@ type Manager struct {
 	lastError string
 	mutex     sync.Mutex
 	logger    types.Logger
+
+	// 启动握手最长 bridgeStartupTimeout，绝不能在 mutex 之下进行：温控循环每个
+	// 周期都要通过 GetTemperature 拿这把锁，一旦启动持锁，控制循环就会停摆几十秒，
+	// 连 stop 信号都无法响应，挂起清理也会被同一把锁拖过宽限期。
+	// 因此启动改为后台执行：starting 保证同时只有一次启动，startDone 供需要
+	// 等待结果的调用方（用户主动触发的操作）使用，热路径则立即拿到 ErrStarting。
+	starting  atomic.Bool
+	startMu   sync.Mutex
+	startDone chan struct{}
+	// Optional instance-local launcher for deterministic lifecycle tests.
+	startProcess func() error
+
+	// 启动失败后的退避状态，受 startMu 保护。失败后若仍按"正在启动"上报，上层会一直
+	// 当作过渡态：既不走内置传感器降级，也不计入温度失效，风扇安全兜底永远不会触发，
+	// 而且每个采样周期都会重新拉起一次子进程。因此失败后改报真实原因，并按退避间隔重试。
+	startFailures int
+	nextStartAt   time.Time
+	lastStartErr  string
+
+	// held 为真时暂停自动拉起，见 Hold。
+	held atomic.Bool
+
+	// 启动参数。launchDisableGpu 取自最近一次温度选择，让 GPU 监测开关从进程启动起
+	// 就生效；skipIntelGcl 在桥接因 Intel GCL 崩溃后置位，本次运行期间不再复位。
+	launchDisableGpu atomic.Bool
+	skipIntelGcl     atomic.Bool
+
+	// 最近一次真实读取结果，供 GetStatus 作为诊断数据复用，避免状态查询自己发命令。
+	lastTemp   types.BridgeTemperatureData
+	lastTempAt int64
 }
 
 const (
@@ -44,6 +76,9 @@ const (
 	bridgeExitTimeout           = 2 * time.Second
 	bridgeProcessExitWait       = 3 * time.Second
 	bridgeStartupTimeout        = 30 * time.Second
+	bridgeStderrDrainWait       = 2 * time.Second
+	bridgeStartRetryBase        = 5 * time.Second
+	bridgeStartRetryMax         = 2 * time.Minute
 
 	BridgeStateNotStarted = "not_started"
 	BridgeStateStarting   = "starting"
@@ -75,31 +110,219 @@ func (m *Manager) setState(state string, err error) {
 	}
 }
 
+// ErrStarting 表示桥接进程正在后台完成启动握手，本次调用没有可用的通信通道。
+// 这是一个过渡态而非故障，调用方应跳过本轮而不是据此触发自愈重启。
+var ErrStarting = errors.New(StartingMessage)
+
+// StartingMessage 是 ErrStarting 的文案。上层（温度监控）需要据此识别过渡态，
+// 避免把"正在启动"误判成桥接故障而触发重启风暴或风扇安全兜底。
+const StartingMessage = "桥接程序正在启动中"
+
+// IsStarting 判断一条桥接错误信息是否只是"正在启动"的过渡态。
+func IsStarting(message string) bool {
+	return strings.Contains(message, StartingMessage)
+}
+
+// ErrHeld 表示桥接被 Hold 暂停（例如正在重装 PawnIO），此期间不会自动拉起。
+var ErrHeld = errors.New("桥接程序已暂停（正在维护温度驱动）")
+
+// errStartAborted 表示启动完成时已收到停止请求，不属于启动失败，不计入退避。
+var errStartAborted = errors.New("桥接程序已请求停止")
+
+// EnsureRunning 确保桥接可用。若需要启动，启动在后台进行并立即返回，
+// 调用方（温控循环等热路径）因此永远不会被子进程启动握手阻塞。
+//
+// 首次启动返回 ErrStarting；一旦启动失败过，就返回上次失败的原因（直到某次启动成功），
+// 并且只在退避间隔到期后才重新拉起进程。
 func (m *Manager) EnsureRunning() error {
+	if m.healthy() {
+		return nil
+	}
+	if m.held.Load() {
+		return ErrHeld
+	}
+
+	m.startMu.Lock()
+	failures := m.startFailures
+	retryDue := !time.Now().Before(m.nextStartAt)
+	lastStartErr := m.lastStartErr
+	m.startMu.Unlock()
+
+	if failures == 0 {
+		m.beginStartAsync()
+		return ErrStarting
+	}
+	if retryDue {
+		m.beginStartAsync()
+	}
+	return errors.New(lastStartErr)
+}
+
+// Hold 停止桥接并暂停自动拉起，直到 Release。用于重装 PawnIO 这类必须保证
+// 驱动没有被占用的操作：否则温控循环下一个周期就会重新拉起桥接并加载驱动。
+func (m *Manager) Hold() {
+	m.held.Store(true)
+	m.Stop()
+}
+
+// Release 解除 Hold，并清空启动失败退避，让下一次调用立即尝试启动。
+func (m *Manager) Release() {
+	m.startMu.Lock()
+	m.startFailures = 0
+	m.nextStartAt = time.Time{}
+	m.startMu.Unlock()
+	m.held.Store(false)
+}
+
+// bridgeStartBackoff 返回第 failures 次连续启动失败之后的重试间隔。
+func bridgeStartBackoff(failures int) time.Duration {
+	delay := bridgeStartRetryBase
+	for i := 1; i < failures && delay < bridgeStartRetryMax; i++ {
+		delay *= 2
+	}
+	return min(delay, bridgeStartRetryMax)
+}
+
+// recordStartResult 在一次后台启动结束时更新退避状态。
+func (m *Manager) recordStartResult(err error) {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	switch {
+	case err == nil:
+		m.startFailures = 0
+		m.nextStartAt = time.Time{}
+		m.lastStartErr = ""
+	case errors.Is(err, errStartAborted):
+	default:
+		m.startFailures++
+		m.nextStartAt = time.Now().Add(bridgeStartBackoff(m.startFailures))
+		m.lastStartErr = err.Error()
+	}
+}
+
+// EnsureRunningWait 供用户主动触发的操作使用：需要一个真正可用的桥接，
+// 因此等待后台启动完成（最长 timeout）。
+func (m *Manager) EnsureRunningWait(timeout time.Duration) error {
+	if m.healthy() {
+		return nil
+	}
+	if m.held.Load() {
+		return ErrHeld
+	}
+
+	done := m.beginStartAsync()
+	if done == nil {
+		if m.healthy() {
+			return nil
+		}
+		return ErrStarting
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		return fmt.Errorf("等待桥接程序启动超时 (timeout=%s)", timeout)
+	}
+
+	if m.healthy() {
+		return nil
+	}
+	m.mutex.Lock()
+	lastError := m.lastError
+	m.mutex.Unlock()
+	if lastError != "" {
+		return fmt.Errorf("启动桥接程序失败: %s", lastError)
+	}
+	return fmt.Errorf("启动桥接程序失败")
+}
+
+// healthy 判断当前是否已有可用的通信通道与存活的进程。
+func (m *Manager) healthy() bool {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 
-	if m.stdin != nil && m.lineCh != nil {
-		if isProcessRunning(m.cmd) {
-			m.setState(BridgeStateRunning, nil)
-			return nil
-		}
-
-		err := fmt.Errorf("bridge process exited unexpectedly")
-		m.logger.Error("检测到桥接进程已意外退出，准备重新启动")
-		m.setState(BridgeStateDegraded, err)
-		m.teardownProcessUnsafe(false)
+	if m.stdin == nil || m.lineCh == nil {
+		return false
+	}
+	if isProcessRunning(m.cmd) {
+		m.setState(BridgeStateRunning, nil)
+		return true
 	}
 
-	return m.startStdio()
+	err := fmt.Errorf("bridge process exited unexpectedly")
+	m.logger.Error("检测到桥接进程已意外退出，准备重新启动")
+	m.setState(BridgeStateDegraded, err)
+	m.teardownProcessUnsafe(false)
+	return false
 }
 
-func (m *Manager) startStdio() error {
+// beginStartAsync 启动后台启动流程。返回可等待本次启动结束的通道；
+// 若已有启动在进行中则返回那一次的通道，不会重复拉起进程。
+func (m *Manager) beginStartAsync() <-chan struct{} {
+	m.startMu.Lock()
+	if m.starting.Load() {
+		done := m.startDone
+		m.startMu.Unlock()
+		return done
+	}
+
+	done := make(chan struct{})
+	m.startDone = done
+	m.starting.Store(true)
+	m.startMu.Unlock()
+
+	m.mutex.Lock()
 	m.setState(BridgeStateStarting, nil)
+	m.mutex.Unlock()
+
+	go func() {
+		var startErr error
+		defer func() {
+			if r := recover(); r != nil {
+				startErr = fmt.Errorf("启动桥接程序时发生 panic: %v", r)
+				m.mutex.Lock()
+				m.setState(BridgeStateFailed, startErr)
+				m.mutex.Unlock()
+			}
+			// 先记录结果再清除 starting，避免调用方在两者之间看到"未在启动、也没失败过"。
+			m.recordStartResult(startErr)
+			m.startMu.Lock()
+			m.starting.Store(false)
+			m.startMu.Unlock()
+			close(done)
+		}()
+
+		start := m.startProcess
+		if start == nil {
+			start = m.startStdio
+		}
+		if startErr = start(); startErr != nil {
+			m.logger.Error("桥接程序后台启动失败: %v", startErr)
+		}
+	}()
+
+	return done
+}
+
+// IsStarting 报告是否有启动握手正在进行。
+func (m *Manager) IsStarting() bool {
+	return m.starting.Load()
+}
+
+// startStdio 执行真正的启动握手。全过程不持有 m.mutex（仅在发布结果时短暂加锁），
+// 因此不会阻塞温控循环等热路径。由 beginStartAsync 保证同时只有一次执行。
+func (m *Manager) startStdio() error {
+	setFailed := func(err error) {
+		m.mutex.Lock()
+		m.setState(BridgeStateFailed, err)
+		m.mutex.Unlock()
+	}
 
 	exeDir, err := filepath.Abs(filepath.Dir(os.Args[0]))
 	if err != nil {
-		m.setState(BridgeStateFailed, err)
+		setFailed(err)
 		return fmt.Errorf("获取程序目录失败: %v", err)
 	}
 
@@ -107,53 +330,101 @@ func (m *Manager) startStdio() error {
 	bridgePath := appmeta.FirstExistingPath(possiblePaths)
 	if bridgePath == "" {
 		err := fmt.Errorf("%s 不存在，已尝试以下路径: %v", appmeta.BridgeExecutableName, possiblePaths)
-		m.setState(BridgeStateFailed, err)
+		setFailed(err)
 		return err
 	}
 
 	m.logger.Info("找到桥接程序: %s", bridgePath)
 
-	cmd := exec.Command(bridgePath)
+	intelGclCrash, err := m.launchStdio(bridgePath, setFailed)
+	if err != nil && intelGclCrash && !m.skipIntelGcl.Load() {
+		// 显卡驱动 ControlLib.dll 内部的访问冲突 .NET 接不住，每次启动都会必现，
+		// 退避重试没有意义；跳过 Intel GCL 立即重启，CPU 与其它 GPU 的温度不受影响。
+		m.skipIntelGcl.Store(true)
+		m.logger.Warn("桥接程序在 Intel GCL（显卡驱动 ControlLib.dll）中崩溃，跳过 Intel GCL 后重新启动")
+		_, err = m.launchStdio(bridgePath, setFailed)
+	}
+	return err
+}
+
+// launchStdio 拉起一次桥接进程并完成启动握手。intelGclCrash 报告进程是否在握手前
+// 因 Intel GCL 崩溃，供 startStdio 决定是否换参数重试。
+func (m *Manager) launchStdio(bridgePath string, setFailed func(error)) (intelGclCrash bool, err error) {
+	var args []string
+	if m.launchDisableGpu.Load() {
+		args = append(args, "--disable-gpu")
+	}
+	if m.skipIntelGcl.Load() {
+		args = append(args, "--skip-intel-gcl")
+	}
+	if len(args) > 0 {
+		m.logger.Info("桥接程序启动参数: %s", strings.Join(args, " "))
+	}
+
+	cmd := exec.Command(bridgePath, args...)
 	configureCmdSysProcAttr(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		m.setState(BridgeStateFailed, err)
-		return fmt.Errorf("创建 stdin 管道失败: %v", err)
+		setFailed(err)
+		return false, fmt.Errorf("创建 stdin 管道失败: %v", err)
 	}
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		m.setState(BridgeStateFailed, err)
-		return fmt.Errorf("创建 stdout 管道失败: %v", err)
+		setFailed(err)
+		return false, fmt.Errorf("创建 stdout 管道失败: %v", err)
 	}
 
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		m.setState(BridgeStateFailed, err)
-		return fmt.Errorf("创建 stderr 管道失败: %v", err)
+		setFailed(err)
+		return false, fmt.Errorf("创建 stderr 管道失败: %v", err)
 	}
 
 	startAt := time.Now()
 	if err := cmd.Start(); err != nil {
-		m.setState(BridgeStateFailed, err)
-		return fmt.Errorf("启动桥接程序失败: %v", err)
+		setFailed(err)
+		return false, fmt.Errorf("启动桥接程序失败: %v", err)
 	}
 
-	go m.forwardBridgeStderr(stderr)
+	var sawIntelGcl atomic.Bool
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		m.forwardBridgeStderr(stderr, &sawIntelGcl)
+	}()
 
 	lineCh := startLineReader(stdout)
 	if err := m.waitForReady(lineCh, bridgeStartupTimeout); err != nil {
 		m.logger.Error("桥接程序启动握手失败（已等待 %s）: %v", time.Since(startAt).Round(time.Millisecond), err)
 		_ = stdin.Close()
 		_ = cmd.Process.Kill()
+		// 崩溃堆栈经 stderr 输出，可能晚于 stdout 关闭才读完；先等它读完再判断
+		// 崩溃原因，也避免 Wait 抢先关闭管道丢掉堆栈。进程已被终止，管道很快到 EOF。
+		select {
+		case <-stderrDone:
+		case <-time.After(bridgeStderrDrainWait):
+		}
 		// 异步回收进程，避免句柄/僵尸进程泄漏；Wait 会同时关闭残留管道。
 		go func() { _ = cmd.Wait() }()
 		go drainLines(lineCh)
-		m.setState(BridgeStateFailed, err)
-		return err
+		setFailed(err)
+		return sawIntelGcl.Load(), err
 	}
 
+	// 握手成功后才发布通信句柄。若期间发生了 Stop（stopping/stopped），
+	// 不能把新进程挂上去，否则会留下一个无人回收的桥接进程。
+	m.mutex.Lock()
+	if m.state == BridgeStateStopping || m.state == BridgeStateStopped {
+		m.mutex.Unlock()
+		m.logger.Info("桥接启动完成时已收到停止请求，回收刚启动的进程")
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+		go func() { _ = cmd.Wait() }()
+		go drainLines(lineCh)
+		return false, errStartAborted
+	}
 	m.cmd = cmd
 	m.stdin = stdin
 	m.stdout = stdout
@@ -162,12 +433,14 @@ func (m *Manager) startStdio() error {
 	m.transport = "stdio"
 	m.ownsCmd = true
 	m.setState(BridgeStateRunning, nil)
+	m.mutex.Unlock()
 	m.logger.Info("桥接程序启动成功（耗时 %s），通信方式: stdio", time.Since(startAt).Round(time.Millisecond))
-	return nil
+	return false, nil
 }
 
-// forwardBridgeStderr 把桥接进程的 stderr 输出转发到日志。
-func (m *Manager) forwardBridgeStderr(stderr io.Reader) {
+// forwardBridgeStderr 把桥接进程的 stderr 输出转发到日志，并在出现 Intel GCL
+// 崩溃堆栈时置位 sawIntelGcl。
+func (m *Manager) forwardBridgeStderr(stderr io.Reader, sawIntelGcl *atomic.Bool) {
 	scanner := bufio.NewScanner(stderr)
 	scanner.Buffer(make([]byte, 0, 4096), 256*1024)
 	for scanner.Scan() {
@@ -178,6 +451,9 @@ func (m *Manager) forwardBridgeStderr(stderr io.Reader) {
 		if strings.HasPrefix(line, "[init]") {
 			m.logger.Info("桥接程序: %s", line)
 		} else {
+			if strings.Contains(line, "IntelGcl.") {
+				sawIntelGcl.Store(true)
+			}
 			m.logger.Error("桥接程序 stderr: %s", line)
 		}
 	}
@@ -457,6 +733,7 @@ func (m *Manager) stopUnsafe() {
 
 func (m *Manager) GetTemperature(selection types.TemperatureSelection) types.BridgeTemperatureData {
 	selection = types.NormalizeTemperatureSelection(selection)
+	m.launchDisableGpu.Store(selection.DisableGpu)
 	selectionPayload, err := json.Marshal(selection)
 	if err != nil {
 		return types.BridgeTemperatureData{
@@ -466,6 +743,14 @@ func (m *Manager) GetTemperature(selection types.TemperatureSelection) types.Bri
 	}
 
 	if err := m.EnsureRunning(); err != nil {
+		// 启动是异步的：过渡态原样上报 ErrStarting 的文案，让上层识别为"正在启动"
+		// 而不是故障，否则会在启动窗口内触发重启风暴与风扇安全兜底。
+		if errors.Is(err, ErrStarting) {
+			return types.BridgeTemperatureData{
+				Success: false,
+				Error:   StartingMessage,
+			}
+		}
 		return types.BridgeTemperatureData{
 			Success: false,
 			Error:   fmt.Sprintf("启动桥接程序失败: %v", err),
@@ -474,10 +759,10 @@ func (m *Manager) GetTemperature(selection types.TemperatureSelection) types.Bri
 
 	response, err := m.SendCommand("GetTemperature", string(selectionPayload))
 	if err != nil {
-		return types.BridgeTemperatureData{
+		return m.recordLastTemp(types.BridgeTemperatureData{
 			Success: false,
 			Error:   fmt.Sprintf("桥接程序通信失败: %v", err),
-		}
+		})
 	}
 
 	if !response.Success {
@@ -487,24 +772,39 @@ func (m *Manager) GetTemperature(selection types.TemperatureSelection) types.Bri
 			if strings.TrimSpace(response.Error) != "" {
 				result.Error = response.Error
 			}
-			return result
+			return m.recordLastTemp(result)
 		}
-		return types.BridgeTemperatureData{
+		return m.recordLastTemp(types.BridgeTemperatureData{
 			Success: false,
 			Error:   response.Error,
-		}
+		})
 	}
 
 	if response.Data == nil {
-		return types.BridgeTemperatureData{
+		return m.recordLastTemp(types.BridgeTemperatureData{
 			Success: false,
 			Error:   "桥接程序返回空数据",
-		}
+		})
 	}
 
-	return *response.Data
+	return m.recordLastTemp(*response.Data)
 }
 
+// recordLastTemp 缓存最近一次真实读取结果，供 GetStatus 复用。
+func (m *Manager) recordLastTemp(data types.BridgeTemperatureData) types.BridgeTemperatureData {
+	m.mutex.Lock()
+	m.lastTemp = data
+	m.lastTempAt = time.Now().UnixMilli()
+	m.mutex.Unlock()
+	return data
+}
+
+// GetStatus 报告桥接运行状态。
+//
+// 该方法只读缓存，绝不主动向桥接发命令：前端恰好是在检测到 bridgeOk == false
+// 时才来查状态的，此时一次真实的 GetTemperature 必然走满 10 秒超时，还会顺带触发
+// 一次重启——而 IPC 服务端按连接串行处理请求，这 10 秒会把同一条连接上后续所有
+// 请求（心跳、温度查询）一起拖超时，最终表现为 GUI 误报"核心服务不可用"。
 func (m *Manager) GetStatus() map[string]any {
 	m.mutex.Lock()
 	state := m.state
@@ -512,7 +812,13 @@ func (m *Manager) GetStatus() map[string]any {
 	pipeName := m.pipeName
 	transport := m.transport
 	lastError := m.lastError
+	lastTemp := m.lastTemp
+	lastTempAt := m.lastTempAt
 	m.mutex.Unlock()
+
+	if m.starting.Load() {
+		state = BridgeStateStarting
+	}
 
 	exeDir, err := filepath.Abs(filepath.Dir(os.Args[0]))
 	if err != nil {
@@ -538,31 +844,29 @@ func (m *Manager) GetStatus() map[string]any {
 		}
 	}
 
-	testResult := m.GetTemperature(types.GetDefaultTemperatureSelection())
-
-	m.mutex.Lock()
-	state = m.state
-	ownsCmd = m.ownsCmd
-	pipeName = m.pipeName
-	transport = m.transport
-	lastError = m.lastError
-	m.mutex.Unlock()
-
-	return map[string]any{
+	status := map[string]any{
 		"exists":      true,
 		"path":        bridgePath,
-		"working":     testResult.Success,
+		"working":     state == BridgeStateRunning || state == BridgeStateAttached,
 		"state":       state,
 		"ownsProcess": ownsCmd,
 		"pipeName":    pipeName,
 		"transport":   transport,
 		"lastError":   lastError,
-		"testData":    testResult,
 	}
+	if m.skipIntelGcl.Load() {
+		status["intelGclSkipped"] = true
+	}
+	// 上一次真实读取的结果作为诊断数据，避免为了填充状态面板而额外发一次命令。
+	if lastTempAt > 0 {
+		status["testData"] = lastTemp
+		status["testDataAt"] = lastTempAt
+	}
+	return status
 }
 
 func (m *Manager) RestartPawnIO() (types.BridgeTemperatureData, error) {
-	if err := m.EnsureRunning(); err != nil {
+	if err := m.EnsureRunningWait(bridgeStartupTimeout); err != nil {
 		return types.BridgeTemperatureData{
 			Success: false,
 			Error:   fmt.Sprintf("启动桥接程序失败: %v", err),

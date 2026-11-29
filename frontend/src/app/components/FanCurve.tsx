@@ -1,14 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, memo, useMemo, useRef } from 'react';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, ReferenceLine, ReferenceArea } from 'recharts';
-import { motion, AnimatePresence } from 'framer-motion';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
+// m + AppShell 里的 LazyMotion：动画特性异步加载，见 lib/motion-features.ts
+import { m as motion, AnimatePresence } from 'framer-motion';
 import {
   RotateCw,
   Check,
   Clock3,
-  History,
-  Info,
   Spline,
   TriangleAlert,
   Plus,
@@ -16,465 +15,70 @@ import {
   Clipboard,
   Download,
   Sparkles,
+  Gauge,
   Pencil,
   X,
   AudioLines,
 } from 'lucide-react';
 import type { TimelineEvent } from '../store/app-store';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Input } from '@/components/ui/input';
 import { apiService } from '../services/api';
-import { useTemperatureHistory } from '../hooks/useTemperatureHistory';
 import { useLocale } from '../lib/i18n';
-import { type HistorySeriesKey, type TemperatureHistoryPoint } from '../lib/temperature-history';
 import type { CurveFocusTarget } from '../store/app-store';
-import { types } from '../../../wailsjs/go/models';
-import { ClipboardSetText } from '../../../wailsjs/runtime/runtime';
+import * as types from '@go/types';
+import { Clipboard as WailsClipboard } from '@wailsio/runtime';
 import { BS1_MANUAL_GEAR_PRESETS, getManualGearLabel, getManualLevelLabel, MANUAL_GEAR_PRESETS, getEffectiveManualGearPresets, normalizeManualGearRpmMap, MANUAL_GEAR_RPM_MAX, MANUAL_GEAR_RPM_MIN, type ManualGearRpmMap } from '../lib/manualGearPresets';
 import { useTranslation } from 'react-i18next';
 import FanCurveProfileToolbar from './FanCurveProfileToolbar';
-import NoiseTest from './NoiseTest';
 import { toast } from 'sonner';
 import { ToggleSwitch, Button, Badge, Select, Slider, NumberInput, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/index';
 import clsx from 'clsx';
-
-const LOW_RPM_WARNING_DATE_KEY = 'fanCurveLowRpmWarningDate';
-const FAN_CURVE_MIN_TEMP = 30;
-const FAN_CURVE_MAX_TEMP = 110;
-const FAN_CURVE_TEMP_STEP = 5;
-const DEFAULT_CURVE_LENGTH = ((FAN_CURVE_MAX_TEMP - FAN_CURVE_MIN_TEMP) / FAN_CURVE_TEMP_STEP) + 1;
-const SMART_CONTROL_TARGET_TEMP_MIN = 45;
-const SMART_CONTROL_TARGET_TEMP_MAX = 90;
-type CurveProfile = { id: string; name: string; curve: types.FanCurvePoint[] };
-type TimeCurveScheduleRuleView = {
-  id: string;
-  name: string;
-  enabled: boolean;
-  weekdays: number[];
-  startTime: string;
-  endTime: string;
-  curveProfileId: string;
-};
-
-type TimeCurveScheduleView = {
-  enabled: boolean;
-  rules: TimeCurveScheduleRuleView[];
-};
-
-const LEARNING_BIAS_OPTIONS = [
-  { value: 'balanced', labelKey: 'fanCurve.learning.biasOptions.balanced.label', descriptionKey: 'fanCurve.learning.biasOptions.balanced.description' },
-  { value: 'cooling', labelKey: 'fanCurve.learning.biasOptions.cooling.label', descriptionKey: 'fanCurve.learning.biasOptions.cooling.description' },
-  { value: 'quiet', labelKey: 'fanCurve.learning.biasOptions.quiet.label', descriptionKey: 'fanCurve.learning.biasOptions.quiet.description' },
-];
-
-const DEFAULT_SPEED_AVOIDANCE = {
-  enabled: false,
-  minRpm: 1900,
-  maxRpm: 2200,
-  marginRpm: 100,
-  emergencyBypassTemp: 80,
-};
-
-const DEFAULT_SCHEDULE_RULE = {
-  enabled: true,
-  weekdays: [1, 2, 3, 4, 5, 6, 0],
-  startTime: '22:00',
-  endTime: '07:00',
-};
-
-const WEEKDAY_SEQUENCE = [1, 2, 3, 4, 5, 6, 0];
-
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function normalizeLearningBias(value: unknown): string {
-  return LEARNING_BIAS_OPTIONS.some((option) => option.value === value) ? String(value) : 'balanced';
-}
-
-function constrainOffsetByLearningBias(offset: number, learningBias: string) {
-  if (learningBias === 'cooling' && offset < 0) return 0;
-  if (learningBias === 'quiet' && offset > 0) return 0;
-  return offset;
-}
-
-function normalizeTargetTemp(value: number) {
-  return Math.max(SMART_CONTROL_TARGET_TEMP_MIN, Math.min(SMART_CONTROL_TARGET_TEMP_MAX, Math.round(value)));
-}
-
-function normalizeClockValue(value: string | undefined, fallback: string) {
-  if (!value || !/^\d{2}:\d{2}$/.test(value)) {
-    return fallback;
-  }
-  return value;
-}
-
-function normalizeWeekdayList(days: number[] | undefined) {
-  if (!Array.isArray(days)) {
-    return [...DEFAULT_SCHEDULE_RULE.weekdays];
-  }
-  const unique = Array.from(new Set(days.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)));
-  return unique.length > 0 ? WEEKDAY_SEQUENCE.filter((day) => unique.includes(day)) : [...DEFAULT_SCHEDULE_RULE.weekdays];
-}
-
-function sanitizeTimeDraftInput(value: string) {
-  let result = '';
-  let colonUsed = false;
-  for (const char of value) {
-    if (/\d/.test(char)) {
-      result += char;
-      continue;
-    }
-    if (char === ':' && !colonUsed) {
-      result += char;
-      colonUsed = true;
-    }
-  }
-  return result.slice(0, 5);
-}
-
-function normalizeTimeDraftValue(value: string, fallback: string) {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return fallback;
-  }
-
-  let hoursPart = '';
-  let minutesPart = '';
-  if (trimmed.includes(':')) {
-    const [rawHours = '', rawMinutes = ''] = trimmed.split(':', 2);
-    hoursPart = rawHours;
-    minutesPart = rawMinutes;
-  } else {
-    const digitsOnly = trimmed.replace(/\D/g, '');
-    if (digitsOnly.length <= 2) {
-      hoursPart = digitsOnly;
-      minutesPart = '00';
-    } else {
-      hoursPart = digitsOnly.slice(0, digitsOnly.length - 2);
-      minutesPart = digitsOnly.slice(-2);
-    }
-  }
-
-  if (!hoursPart) {
-    return fallback;
-  }
-
-  const hours = Number(hoursPart);
-  const minutes = Number(minutesPart || '0');
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
-    return fallback;
-  }
-  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
-    return fallback;
-  }
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
-}
-
-function ruleMatchesNow(rule: {
-  enabled?: boolean;
-  weekdays?: number[];
-  startTime?: string;
-  endTime?: string;
-}, now: Date) {
-  if (!rule.enabled) {
-    return false;
-  }
-
-  const toMinutes = (value: string | undefined) => {
-    const normalized = normalizeClockValue(value, '');
-    if (!normalized) return null;
-    const [hours, minutes] = normalized.split(':').map((part) => Number(part));
-    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
-    return hours * 60 + minutes;
-  };
-
-  const startMinutes = toMinutes(rule.startTime);
-  const endMinutes = toMinutes(rule.endTime);
-  if (startMinutes === null || endMinutes === null) {
-    return false;
-  }
-
-  const days = normalizeWeekdayList(rule.weekdays);
-  const weekday = now.getDay();
-  const previousWeekday = (weekday + 6) % 7;
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-
-  if (startMinutes === endMinutes) {
-    return days.includes(weekday);
-  }
-  if (startMinutes < endMinutes) {
-    return days.includes(weekday) && currentMinutes >= startMinutes && currentMinutes < endMinutes;
-  }
-  if (currentMinutes >= startMinutes) {
-    return days.includes(weekday);
-  }
-  return days.includes(previousWeekday) && currentMinutes < endMinutes;
-}
-
-function syncCurveRpmAtIndex(
-  curve: types.FanCurvePoint[],
-  index: number,
-  targetRpm: number,
-  minRpm: number,
-  maxRpm: number,
-) {
-  const currentPoint = curve[index];
-  if (!currentPoint) {
-    return { curve, changed: false, hasLowRpmPoint: false };
-  }
-
-  const normalizedRpm = Math.max(minRpm, Math.min(maxRpm, Math.round(targetRpm / 50) * 50));
-  const nextCurve = [...curve];
-  let changed = false;
-
-  if (currentPoint.rpm !== normalizedRpm) {
-    nextCurve[index] = { ...currentPoint, rpm: normalizedRpm };
-    changed = true;
-  }
-
-  for (let left = index - 1; left >= 0; left -= 1) {
-    if (nextCurve[left].rpm <= nextCurve[left + 1].rpm) {
-      break;
-    }
-
-    nextCurve[left] = {
-      ...nextCurve[left],
-      rpm: nextCurve[left + 1].rpm,
-    };
-    changed = true;
-  }
-
-  for (let right = index + 1; right < nextCurve.length; right += 1) {
-    if (nextCurve[right].rpm >= nextCurve[right - 1].rpm) {
-      break;
-    }
-
-    nextCurve[right] = {
-      ...nextCurve[right],
-      rpm: nextCurve[right - 1].rpm,
-    };
-    changed = true;
-  }
-
-  return {
-    curve: nextCurve,
-    changed,
-    hasLowRpmPoint: nextCurve.some((point) => point.rpm < 1000),
-  };
-}
+import { NoiseTest, CoolingBenefit } from './fan-curve/deferred-dialogs';
+import {
+  LOW_RPM_WARNING_DATE_KEY,
+  FAN_CURVE_MIN_TEMP,
+  FAN_CURVE_MAX_TEMP,
+  FAN_CURVE_TEMP_STEP,
+  DEFAULT_CURVE_LENGTH,
+  SMART_CONTROL_TARGET_TEMP_MIN,
+  SMART_CONTROL_TARGET_TEMP_MAX,
+  type CurveProfile,
+  type TimeCurveScheduleRuleView,
+  type TimeCurveScheduleView,
+  LEARNING_BIAS_OPTIONS,
+  DEFAULT_SCHEDULE_RULE,
+} from './fan-curve/constants';
+import {
+  getErrorMessage,
+  normalizeLearningBias,
+  constrainOffsetByLearningBias,
+  normalizeTargetTemp,
+  normalizeClockValue,
+  normalizeWeekdayList,
+  sanitizeTimeDraftInput,
+  normalizeTimeDraftValue,
+  ruleMatchesNow,
+  syncCurveRpmAtIndex,
+} from './fan-curve/curve-utils';
+import { type CurveTempSource, TemperatureIndicator } from './fan-curve/TemperatureIndicator';
+import { HistoryDetailsSection } from './fan-curve/HistoryDetailsSection';
+import { DraggablePoint } from './fan-curve/chart-parts';
 
 interface FanCurveProps {
   config: types.AppConfig;
   onConfigChange: (config: types.AppConfig) => void;
   isConnected: boolean;
-  fanData: types.FanData | null;
-  temperature: types.TemperatureData | null;
   deviceModel: string | null;
   focusTarget: CurveFocusTarget | null;
   onFocusHandled: () => void;
   timelineEvents: TimelineEvent[];
 }
 
-function formatHistoryTime(timestamp: number, locale: string) {
-  return new Date(timestamp).toLocaleTimeString(locale, {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function formatHistoryDateTime(timestamp: number, locale: string) {
-  return new Date(timestamp).toLocaleTimeString(locale, {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-}
-
-interface HistorySeriesMetaItem {
-  key: HistorySeriesKey;
-  label: string;
-  color: string;
-}
-
-const HISTORY_SERIES_FIELD: Record<HistorySeriesKey, keyof TemperatureHistoryPoint> = {
-  cpu: 'cpuTemp',
-  gpu: 'gpuTemp',
-  fan: 'fanRpm',
-  cpuFan: 'cpuFanRpm',
-  gpuFan: 'gpuFanRpm',
-  cpuPower: 'cpuPower',
-  gpuPower: 'gpuPower',
-};
-
-function formatHistorySeriesValue(key: HistorySeriesKey, value: number) {
-  if (key === 'fan' || key === 'cpuFan' || key === 'gpuFan') return `${Math.round(value)} RPM`;
-  if (key === 'cpuPower' || key === 'gpuPower') return `${value.toFixed(1)} W`;
-  return `${Math.round(value)} °C`;
-}
-
-// 温度/风扇趋势图与功耗图共用同一个 tooltip：无论悬停哪张图，都同时展示温度、转速与功耗，
-// 保证「跟踪最近趋势时也能看到功耗信息，反之亦然」。仅展示当前已开启且有数据的曲线。
-function HistoryTrendTooltip(props: {
-  active?: boolean;
-  label?: string | number;
-  payload?: Array<{ payload?: TemperatureHistoryPoint }>;
-  locale: string;
-  meta: HistorySeriesMetaItem[];
-  visibility: Record<HistorySeriesKey, boolean>;
-}) {
-  const { active, label, payload, locale, meta, visibility } = props;
-  const point = payload?.[0]?.payload;
-  if (!active || !point) return null;
-
-  const rows = meta
-    .filter((series) => visibility[series.key])
-    .map((series) => ({ series, value: Number(point[HISTORY_SERIES_FIELD[series.key]] ?? 0) }))
-    .filter((row) => row.value > 0);
-  if (rows.length === 0) return null;
-
-  return (
-    <div
-      style={{
-        backgroundColor: 'var(--chart-tooltip-bg)',
-        border: '1px solid var(--chart-tooltip-border)',
-        borderRadius: 8,
-        boxShadow: 'var(--chart-tooltip-shadow)',
-        padding: '8px 12px',
-        color: 'var(--chart-tooltip-text)',
-      }}
-    >
-      <div style={{ fontWeight: 600, marginBottom: 4 }}>{formatHistoryDateTime(Number(label), locale)}</div>
-      {rows.map(({ series, value }) => (
-        <div key={series.key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, lineHeight: '18px' }}>
-          <span style={{ width: 8, height: 8, borderRadius: 9999, backgroundColor: series.color, display: 'inline-block' }} />
-          <span>{series.label}</span>
-          <span style={{ marginLeft: 'auto', fontWeight: 600 }}>{formatHistorySeriesValue(series.key, value)}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function formatHistoryDuration(
-  startTimestamp: number,
-  endTimestamp: number,
-  t: (key: string, options?: Record<string, unknown>) => string,
-) {
-  const durationMs = Math.max(0, endTimestamp - startTimestamp);
-  if (durationMs < 60_000) {
-    return t('fanCurve.history.duration.ltOneMinute');
-  }
-  const totalMinutes = Math.round(durationMs / 60_000);
-  if (totalMinutes < 60) {
-    return t('fanCurve.history.duration.minutes', { count: totalMinutes });
-  }
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return minutes > 0
-    ? t('fanCurve.history.duration.hoursAndMinutes', { hours, minutes })
-    : t('fanCurve.history.duration.hours', { hours });
-}
-
-/* ── Temperature indicator overlay (memo, doesn't re-render chart) ── */
-
-const TemperatureIndicator = memo(function TemperatureIndicator({
-  temperature,
-  chartRef,
-  temperatureRange,
-}: {
-  temperature: number | null;
-  chartRef: React.RefObject<HTMLDivElement | null>;
-  temperatureRange: { min: number; max: number };
-}) {
-  const { t } = useTranslation();
-  const [position, setPosition] = useState<{ x: number; top: number; height: number } | null>(null);
-
-  useEffect(() => {
-    if (temperature === null || !chartRef.current) { setPosition(null); return; }
-    const updatePosition = () => {
-      const chartArea = chartRef.current?.querySelector('.recharts-cartesian-grid');
-      if (!chartArea) return;
-      const rect = chartArea.getBoundingClientRect();
-      const containerRect = chartRef.current!.querySelector('.recharts-responsive-container')?.getBoundingClientRect();
-      if (!containerRect) return;
-      const chartWidth = rect.width;
-      const chartLeft = rect.left - containerRect.left;
-      const tempPercent = (temperature - temperatureRange.min) / (temperatureRange.max - temperatureRange.min);
-      const x = chartLeft + tempPercent * chartWidth;
-      setPosition({ x, top: rect.top - containerRect.top, height: rect.height });
-    };
-    updatePosition();
-    window.addEventListener('resize', updatePosition);
-    return () => window.removeEventListener('resize', updatePosition);
-  }, [temperature, chartRef, temperatureRange]);
-
-  if (!position || temperature === null) return null;
-
-  return (
-    <svg className="absolute inset-0 pointer-events-none overflow-visible" style={{ width: '100%', height: '100%' }}>
-      <line x1={position.x} y1={position.top} x2={position.x} y2={position.top + position.height} stroke="var(--chart-temperature-indicator)" strokeWidth={2} strokeDasharray="5 5" />
-      <rect x={position.x - 45} y={position.top - 22} width={90} height={20} rx={4} fill="var(--chart-temperature-indicator)" />
-      <text x={position.x} y={position.top - 8} textAnchor="middle" fill="white" fontSize={11} fontWeight={500}>{t('fanCurve.chart.currentTemperature', { temperature })}</text>
-    </svg>
-  );
-});
-
-/* ── Tooltip label helper ── */
-
-const ConfigTooltipLabel = memo(function ConfigTooltipLabel({ label, description }: { label: string; description: string }) {
-  const { t } = useTranslation();
-
-  return (
-    <span className="inline-flex items-center gap-1">
-      <span>{label}</span>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button type="button" className="inline-flex cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground" aria-label={t('fanCurve.chart.tooltipDescriptionAria', { label })}>
-            <Info className="h-3.5 w-3.5" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-65 leading-relaxed">{description}</TooltipContent>
-      </Tooltip>
-    </span>
-  );
-});
-
-/* ── Draggable chart point ── */
-
-const DraggablePoint = memo(function DraggablePoint({
-  cx, cy, index, rpm, onDragStart, isActive,
-}: {
-  cx: number; cy: number; index: number; temperature: number; rpm: number;
-  onDragStart: (index: number) => void; isActive: boolean;
-}) {
-  const handleMouseDown = useCallback((e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); onDragStart(index); }, [index, onDragStart]);
-  const handleTouchStart = useCallback((e: React.TouchEvent) => { e.preventDefault(); e.stopPropagation(); onDragStart(index); }, [index, onDragStart]);
-
-  return (
-    <g>
-      <circle cx={cx} cy={cy} r={isActive ? 14 : 10} fill="transparent" stroke="transparent" style={{ cursor: 'ns-resize' }} onMouseDown={handleMouseDown} onTouchStart={handleTouchStart} />
-      <circle cx={cx} cy={cy} r={isActive ? 8 : 6} fill={isActive ? 'var(--chart-primary-active)' : 'var(--chart-primary)'} stroke="var(--card)" strokeWidth={2}
-        style={{ cursor: 'ns-resize', transition: isActive ? 'none' : 'all 0.2s ease', filter: isActive ? 'drop-shadow(0 4px 8px var(--chart-primary-glow))' : 'drop-shadow(0 2px 4px var(--chart-point-shadow))' }}
-        onMouseDown={handleMouseDown} onTouchStart={handleTouchStart}
-      />
-      {isActive && (
-        <g>
-          <rect x={cx - 35} y={cy - 35} width={70} height={24} rx={4} fill="var(--chart-primary-active)" opacity={0.95} />
-          <text x={cx} y={cy - 19} textAnchor="middle" fill="white" fontSize={12} fontWeight={600}>{rpm} RPM</text>
-        </g>
-      )}
-    </g>
-  );
-});
-
 /* ═══════════════════════════════════════════════════════════
    ─── Main FanCurve Component ───
    ═══════════════════════════════════════════════════════════ */
 
-const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, fanData, temperature, deviceModel, focusTarget, onFocusHandled, timelineEvents }: FanCurveProps) {
+const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, deviceModel, focusTarget, onFocusHandled, timelineEvents }: FanCurveProps) {
   const { t } = useTranslation();
   const { locale } = useLocale();
   const [localCurve, setLocalCurve] = useState<types.FanCurvePoint[]>([]);
@@ -497,23 +101,13 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
   const [learningConfigLoading, setLearningConfigLoading] = useState(false);
   const [learningResetLoading, setLearningResetLoading] = useState(false);
   const [noiseTestOpen, setNoiseTestOpen] = useState(false);
+  const [benefitOpen, setBenefitOpen] = useState(false);
   const [featureConfigLoading, setFeatureConfigLoading] = useState(false);
-  const [avoidanceRevealed, setAvoidanceRevealed] = useState(false);
-  const [avoidanceConfirmOpen, setAvoidanceConfirmOpen] = useState(false);
   const [scheduleTimeDrafts, setScheduleTimeDrafts] = useState<Record<string, string>>({});
   const [scheduleNameDrafts, setScheduleNameDrafts] = useState<Record<string, string>>({});
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [isInteracting, setIsInteracting] = useState(false);
   const [showLowRpmWarning, setShowLowRpmWarning] = useState(false);
-  const [historySeriesVisibility, setHistorySeriesVisibility] = useState<Record<HistorySeriesKey, boolean>>({
-    cpu: true,
-    gpu: true,
-    fan: true,
-    cpuFan: true,
-    gpuFan: true,
-    cpuPower: true,
-    gpuPower: true,
-  });
   const chartRef = useRef<HTMLDivElement>(null);
   const curveEditorRef = useRef<HTMLDivElement>(null);
   const historyDetailsRef = useRef<HTMLElement>(null);
@@ -522,12 +116,6 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
   const dragFrameRef = useRef<number | null>(null);
   const pendingDragYRef = useRef<number | null>(null);
   const [rpmRange, setRpmRange] = useState({ min: 0, max: 4000, ticks: [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000] });
-  const {
-    points: temperatureHistory,
-    enabled: temperatureHistoryEnabled,
-    saving: temperatureHistorySaving,
-    setEnabled: setTemperatureHistoryEnabled,
-  } = useTemperatureHistory();
 
   const activeProfile = useMemo(() => curveProfiles.find((p) => p.id === activeProfileId) ?? null, [curveProfiles, activeProfileId]);
   const pendingDeleteProfile = useMemo(
@@ -604,21 +192,19 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
     const normalizeRateOffsets = (source?: number[]) => Array.isArray(source) ? [...source.slice(0, 7), ...defaultRateOffsets].slice(0, 7) : defaultRateOffsets;
 
     if (!existing) {
-      return { enabled: true, learning: true, predictiveBoost: true, learningBias: 'balanced', filterTransientSpike: true, laptopFanGuard: true, targetTemp: 68, aggressiveness: 5, hysteresis: 2, minRpmChange: 50, rampUpLimit: 220, rampDownLimit: 160, learnRate: 3, learnWindow: 8, learnDelay: 3, overheatWeight: 8, rpmDeltaWeight: 5, noiseWeight: 4, trendGain: 5, maxLearnOffset: 300, learnedOffsets: defaultOffsets, learnedOffsetsHeat: defaultOffsets, learnedOffsetsCool: defaultOffsets, learnedRateHeat: defaultRateOffsets, learnedRateCool: defaultRateOffsets };
+      return { enabled: true, learning: true, learningBias: 'balanced', filterTransientSpike: true, targetTemp: 68, aggressiveness: 5, hysteresis: 2, minRpmChange: 50, rampUpLimit: 220, rampDownLimit: 160, learnRate: 3, learnWindow: 8, learnDelay: 3, overheatWeight: 8, rpmDeltaWeight: 5, noiseWeight: 4, maxLearnOffset: 300, learnedOffsets: defaultOffsets, learnedOffsetsHeat: defaultOffsets, learnedOffsetsCool: defaultOffsets, learnedRateHeat: defaultRateOffsets, learnedRateCool: defaultRateOffsets };
     }
 
     return {
       ...existing,
       learning: existing.learning ?? true,
-      predictiveBoost: (existing as any).predictiveBoost ?? true,
-      laptopFanGuard: (existing as any).laptopFanGuard ?? true,
       learningBias: normalizeLearningBias((existing as any).learningBias),
       filterTransientSpike: existing.filterTransientSpike ?? true,
       targetTemp: normalizeTargetTemp(existing.targetTemp ?? 68),
       hysteresis: Math.max(1, existing.hysteresis ?? 2),
       learnWindow: existing.learnWindow ?? 8, learnDelay: existing.learnDelay ?? 3,
       overheatWeight: existing.overheatWeight ?? 8, rpmDeltaWeight: existing.rpmDeltaWeight ?? 5,
-      noiseWeight: existing.noiseWeight ?? 4, trendGain: existing.trendGain ?? 5,
+      noiseWeight: existing.noiseWeight ?? 4,
       learnedOffsets: normalizeOffsets(existing.learnedOffsets),
       learnedOffsetsHeat: normalizeOffsets(existing.learnedOffsetsHeat),
       learnedOffsetsCool: normalizeOffsets(existing.learnedOffsetsCool),
@@ -646,16 +232,6 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
   const currentLearningBias = normalizeLearningBias((smartControl as any).learningBias);
   const currentLearningBiasOption = learningBiasOptions.find((option) => option.value === currentLearningBias) ?? learningBiasOptions[0];
   const [targetTempDraft, setTargetTempDraft] = useState(() => normalizeTargetTemp((config.smartControl as any)?.targetTemp ?? 68));
-  const speedAvoidance = useMemo(() => {
-    const existing = (config as any).speedAvoidance;
-    return {
-      enabled: existing?.enabled ?? DEFAULT_SPEED_AVOIDANCE.enabled,
-      minRpm: existing?.minRpm ?? DEFAULT_SPEED_AVOIDANCE.minRpm,
-      maxRpm: existing?.maxRpm ?? DEFAULT_SPEED_AVOIDANCE.maxRpm,
-      marginRpm: existing?.marginRpm ?? DEFAULT_SPEED_AVOIDANCE.marginRpm,
-      emergencyBypassTemp: existing?.emergencyBypassTemp ?? DEFAULT_SPEED_AVOIDANCE.emergencyBypassTemp,
-    };
-  }, [config]);
   const timeCurveSchedule = useMemo<TimeCurveScheduleView>(() => {
     const existing = (config as any).timeCurveSchedule;
     const fallbackProfileId = externalActiveProfileId || curveProfiles[0]?.id || '';
@@ -712,13 +288,6 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
   useEffect(() => {
     setTargetTempDraft(normalizeTargetTemp((smartControl as any).targetTemp ?? 68));
   }, [smartControl.targetTemp]);
-
-  // 避噪转速区间默认隐藏；仅当用户此前已启用时自动展开，避免不了解需求的用户误开。
-  useEffect(() => {
-    if (speedAvoidance.enabled) {
-      setAvoidanceRevealed(true);
-    }
-  }, [speedAvoidance.enabled]);
 
   useEffect(() => {
     if (!focusTarget) {
@@ -778,150 +347,6 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
       }));
   }, [config.fanCurve, currentLearningBias, localCurve, smartControl.learnedOffsets]);
 
-  const detailHistoryPoints = useMemo(() => temperatureHistory.slice(-720), [temperatureHistory]);
-
-  const historyTempDomain = useMemo<[number, number]>(() => {
-    const values = detailHistoryPoints.flatMap((point) => [point.cpuTemp, point.gpuTemp]).filter((value) => value > 0);
-    if (values.length === 0) {
-      return [30, 90];
-    }
-    const min = Math.max(0, Math.floor((Math.min(...values) - 4) / 5) * 5);
-    const max = Math.min(110, Math.ceil((Math.max(...values) + 4) / 5) * 5);
-    return [min, Math.max(min + 10, max)];
-  }, [detailHistoryPoints]);
-
-  const historyFanMax = useMemo(() => {
-    return Math.max(
-      4000,
-      ...detailHistoryPoints.flatMap((point) => [point.fanRpm, point.cpuFanRpm, point.gpuFanRpm]).filter((value) => value > 0),
-      0,
-    );
-  }, [detailHistoryPoints]);
-
-  // 笔记本内置风扇转速仅部分机型（Uniwill/同方准系统）可读；无任何有效样本时整组曲线与图例隐藏。
-  const hasLaptopFanHistory = useMemo(
-    () => detailHistoryPoints.some((point) => point.cpuFanRpm > 0 || point.gpuFanRpm > 0),
-    [detailHistoryPoints],
-  );
-
-  const historyPowerMax = useMemo(() => {
-    const values = detailHistoryPoints.flatMap((point) => [point.cpuPower, point.gpuPower]).filter((value) => value > 0);
-    if (values.length === 0) return 0;
-    return Math.max(20, Math.ceil((Math.max(...values) + 10) / 10) * 10);
-  }, [detailHistoryPoints]);
-
-  const historySummary = useMemo(() => {
-    const latest = temperatureHistory[temperatureHistory.length - 1] ?? null;
-    const first = temperatureHistory[0] ?? null;
-    const cpuValues = temperatureHistory.map((point) => point.cpuTemp).filter((value) => value > 0);
-    const gpuValues = temperatureHistory.map((point) => point.gpuTemp).filter((value) => value > 0);
-    const cpuPowerValues = temperatureHistory.map((point) => point.cpuPower).filter((value) => value > 0);
-    const gpuPowerValues = temperatureHistory.map((point) => point.gpuPower).filter((value) => value > 0);
-    const fanValues = temperatureHistory.map((point) => point.fanRpm).filter((value) => value > 0);
-    const average = (values: number[]) => values.length > 0 ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : 0;
-    const averagePower = (values: number[]) => values.length > 0 ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length * 10) / 10 : 0;
-
-    return {
-      sampleCount: temperatureHistory.length,
-      latest,
-      latestLabel: latest ? formatHistoryDateTime(latest.timestamp, locale) : '--',
-      durationLabel: first && latest ? formatHistoryDuration(first.timestamp, latest.timestamp, t) : '--',
-      cpuPeak: cpuValues.length > 0 ? Math.max(...cpuValues) : 0,
-      cpuAverage: average(cpuValues),
-      gpuPeak: gpuValues.length > 0 ? Math.max(...gpuValues) : 0,
-      gpuAverage: average(gpuValues),
-      cpuPowerPeak: cpuPowerValues.length > 0 ? Math.max(...cpuPowerValues) : 0,
-      cpuPowerAverage: averagePower(cpuPowerValues),
-      gpuPowerPeak: gpuPowerValues.length > 0 ? Math.max(...gpuPowerValues) : 0,
-      gpuPowerAverage: averagePower(gpuPowerValues),
-      fanPeak: fanValues.length > 0 ? Math.max(...fanValues) : 0,
-      fanAverage: average(fanValues),
-    };
-  }, [locale, t, temperatureHistory]);
-  const historyChartData = useMemo(() => detailHistoryPoints.map((point) => ({ ...point })), [detailHistoryPoints]);
-  // 趋势图缩放区间（时间戳范围）；null 表示未缩放（跟随全部数据）。
-  const [historyZoomDomain, setHistoryZoomDomain] = useState<[number, number] | null>(null);
-  // 正在拖拽框选的临时区间，用于渲染半透明选区。
-  const [historyZoomSelect, setHistoryZoomSelect] = useState<{ start: number; end: number } | null>(null);
-  // 最近趋势 / 功耗趋势共用同一份裁切数据，天然保持缩放与指针联动。
-  const zoomedHistoryChartData = useMemo(() => {
-    if (!historyZoomDomain) return historyChartData;
-    const [from, to] = historyZoomDomain;
-    const sliced = historyChartData.filter((point) => point.timestamp >= from && point.timestamp <= to);
-    return sliced.length >= 2 ? sliced : historyChartData;
-  }, [historyChartData, historyZoomDomain]);
-  const handleHistoryZoomMouseDown = useCallback((state: { activeLabel?: string | number } | null) => {
-    if (state?.activeLabel == null) return;
-    const ts = Number(state.activeLabel);
-    setHistoryZoomSelect({ start: ts, end: ts });
-  }, []);
-  const handleHistoryZoomMouseMove = useCallback((state: { activeLabel?: string | number } | null) => {
-    if (state?.activeLabel == null) return;
-    const ts = Number(state.activeLabel);
-    setHistoryZoomSelect((prev) => (prev ? { ...prev, end: ts } : prev));
-  }, []);
-  const handleHistoryZoomMouseUp = useCallback(() => {
-    setHistoryZoomSelect((prev) => {
-      if (prev) {
-        const from = Math.min(prev.start, prev.end);
-        const to = Math.max(prev.start, prev.end);
-        // 选区过窄（不足两个采样点）视为误触，忽略。
-        if (historyChartData.filter((point) => point.timestamp >= from && point.timestamp <= to).length >= 2) {
-          setHistoryZoomDomain([from, to]);
-        }
-      }
-      return null;
-    });
-  }, [historyChartData]);
-  const resetHistoryZoom = useCallback(() => {
-    setHistoryZoomSelect(null);
-    setHistoryZoomDomain(null);
-  }, []);
-  const visibleTimelineEvents = useMemo(() => {
-    const first = zoomedHistoryChartData[0]?.timestamp ?? 0;
-    const last = zoomedHistoryChartData[zoomedHistoryChartData.length - 1]?.timestamp ?? Number.MAX_SAFE_INTEGER;
-    return timelineEvents.filter((event) => event.timestamp >= first && event.timestamp <= last).slice(-12);
-  }, [zoomedHistoryChartData, timelineEvents]);
-  // 为聚集在一起的时间线标记分配垂直行号，避免各条参考线的文字标签叠在同一处；
-  // 同时按标记在时间轴的位置决定文字朝向，防止靠右的标记文字溢出图表。
-  const timelineEventLayout = useMemo(() => {
-    const first = zoomedHistoryChartData[0]?.timestamp ?? 0;
-    const last = zoomedHistoryChartData[zoomedHistoryChartData.length - 1]?.timestamp ?? first;
-    const range = Math.max(1, last - first);
-    const minGap = range * 0.07; // 时间间隔小于可见跨度 7% 的标记视为“重叠”，需错行显示
-    const maxRows = 4;
-    const rowLastTs: number[] = [];
-    return visibleTimelineEvents.map((event) => {
-      let row = rowLastTs.findIndex((ts) => event.timestamp - ts >= minGap);
-      if (row === -1) {
-        row = rowLastTs.length < maxRows
-          ? rowLastTs.length
-          : rowLastTs.reduce((best, ts, i) => (ts < rowLastTs[best] ? i : best), 0);
-      }
-      rowLastTs[row] = event.timestamp;
-      return { event, row, anchorEnd: (event.timestamp - first) / range > 0.55 };
-    });
-  }, [zoomedHistoryChartData, visibleTimelineEvents]);
-
-  const historySeriesMeta = useMemo(() => ([
-    { key: 'cpu' as const, label: t('fanCurve.history.series.cpu'), color: '#2f6df6' },
-    { key: 'gpu' as const, label: t('fanCurve.history.series.gpu'), color: '#f97316' },
-    { key: 'fan' as const, label: t('fanCurve.history.series.fan'), color: '#10b981' },
-    ...(hasLaptopFanHistory ? [
-      { key: 'cpuFan' as const, label: t('fanCurve.history.series.cpuFan'), color: '#0ea5e9' },
-      { key: 'gpuFan' as const, label: t('fanCurve.history.series.gpuFan'), color: '#84cc16' },
-    ] : []),
-    { key: 'cpuPower' as const, label: t('fanCurve.history.series.cpuPower'), color: '#8b5cf6' },
-    { key: 'gpuPower' as const, label: t('fanCurve.history.series.gpuPower'), color: '#ec4899' },
-  ]), [t, locale, hasLaptopFanHistory]);
-
-  const toggleHistorySeries = useCallback((series: HistorySeriesKey) => {
-    setHistorySeriesVisibility((prev) => ({
-      ...prev,
-      [series]: !prev[series],
-    }));
-  }, []);
-
   /* ── Init ── */
 
   useEffect(() => {
@@ -941,6 +366,16 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
     }
   }, [activeProfileId, externalActiveProfileId, loadCurveProfiles]);
 
+  // 入口处的一行摘要直接取配置里已存的报告，省掉一次只为徽标发起的 IPC。
+  const benefitSummary = useMemo(() => {
+    const analysis = (config as any).coolingBenefit?.report?.analysis;
+    if (!analysis || analysis.regime === 'inconclusive') return '';
+    const parts: string[] = [];
+    if (analysis.tempDelta < 0) parts.push(`${analysis.tempDelta}°C`);
+    if (analysis.powerDelta > 0) parts.push(`+${analysis.powerDelta}W`);
+    if (parts.length === 0) return '';
+    return t('fanCurve.benefit.entryBadge', { span: `${analysis.baselineRpm}→${analysis.topRpm}`, effect: parts.join(' / ') });
+  }, [config, t]);
   /* ── Chart data ── */
 
   const chartData = useMemo(() => {
@@ -1213,7 +648,7 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
       if (navigator?.clipboard?.writeText) {
         await navigator.clipboard.writeText(code);
       } else {
-        await ClipboardSetText(code);
+        await WailsClipboard.SetText(code);
       }
       toast.success(t('fanCurve.toast.exportCopied'));
     } catch (e) {
@@ -1282,14 +717,6 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
     void updateSmartControlConfig({ learning: enabled });
   }, [updateSmartControlConfig]);
 
-  const handlePredictiveBoostToggle = useCallback((enabled: boolean) => {
-    void updateSmartControlConfig({ predictiveBoost: enabled } as Partial<types.SmartControlConfig>);
-  }, [updateSmartControlConfig]);
-
-  const handleLaptopFanGuardToggle = useCallback((enabled: boolean) => {
-    void updateSmartControlConfig({ laptopFanGuard: enabled } as Partial<types.SmartControlConfig>);
-  }, [updateSmartControlConfig]);
-
   const handleLearningBiasChange = useCallback((value: string) => {
     void updateSmartControlConfig({ learningBias: normalizeLearningBias(value) });
   }, [updateSmartControlConfig]);
@@ -1340,11 +767,6 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
       setFeatureConfigLoading(false);
     }
   }, [config, onConfigChange, t]);
-
-  const updateSpeedAvoidance = useCallback((patch: Partial<types.SpeedAvoidanceConfig>) => {
-    const nextSpeedAvoidance = types.SpeedAvoidanceConfig.createFrom({ ...speedAvoidance, ...patch });
-    void updateFanFeatureConfig({ speedAvoidance: nextSpeedAvoidance as any });
-  }, [speedAvoidance, updateFanFeatureConfig]);
 
   const updateTimeCurveSchedule = useCallback((patch: Partial<types.TimeCurveScheduleConfig> & { rules?: TimeCurveScheduleRuleView[] }) => {
     const nextTimeCurveSchedule = types.TimeCurveScheduleConfig.createFrom({
@@ -1433,17 +855,9 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
     handleScheduleRuleChange(ruleId, { [field]: normalizedValue } as Partial<types.TimeCurveScheduleRule>);
   }, [handleScheduleRuleChange, scheduleTimeDrafts]);
 
-  /* ── Reference temperature (follows settings 控温温度来源: max/cpu/gpu) ── */
-  const referenceTemp = useMemo(() => {
-    if (!temperature) return null;
-    const source = (((config as any).tempSource as string) || 'max') as 'max' | 'cpu' | 'gpu';
-    const cpu = temperature.cpuTemp ?? 0;
-    const gpu = temperature.gpuTemp ?? 0;
-    const max = temperature.maxTemp ?? 0;
-    if (source === 'cpu') return cpu > 0 ? cpu : (max > 0 ? max : null);
-    if (source === 'gpu') return gpu > 0 ? gpu : (max > 0 ? max : null);
-    return max > 0 ? max : null;
-  }, [temperature, config]);
+  /* ── Reference temperature (follows settings 控温温度来源: max/cpu/gpu) ──
+     具体数值由 TemperatureIndicator 自己订阅，曲线页主体不随温度推送重渲染。 */
+  const tempSource = (((config as any).tempSource as string) || 'max') as CurveTempSource;
 
   /* ── Manual gear ── */
 
@@ -1468,13 +882,16 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
       colorClass: preset.colorClass,
       borderClass: preset.borderClass,
       bgClass: preset.bgClass,
+      dotActiveClass: preset.dotActiveClass,
+      dotPassedClass: preset.dotPassedClass,
     })));
   }, [manualGearPresets]);
 
   const selectedManualPointIndex = useMemo(() => {
-    const selected = manualPoints.findIndex((p) => p.gear === (config.manualGear || '标准') && p.level === (config.manualLevel || '中'));
+    // BS1 每个挡位只有一个点，配置里残留的"低/高"子级别不能让选中状态整个丢掉。
+    const selected = manualPoints.findIndex((p) => p.gear === (config.manualGear || '标准') && (isBs1 || p.level === (config.manualLevel || '中')));
     return selected >= 0 ? selected : 4;
-  }, [config.manualGear, config.manualLevel, manualPoints]);
+  }, [config.manualGear, config.manualLevel, isBs1, manualPoints]);
 
   const rememberedManualGearLevels = useMemo(() => {
     return ((config as any).manualGearLevels ?? {}) as Record<string, string>;
@@ -1670,12 +1087,18 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
                         type="button"
                         onClick={() => isBs1 ? applyManualGearPreset(preset.gear, '中') : handleGearCardSelect(preset.gear)}
                         className={clsx(
-                          'cursor-pointer rounded-xl border px-3 py-2.5 text-left transition-colors',
-                          isActiveGear ? `${preset.borderClass} ${preset.bgClass}` : 'border-border/70 bg-background/40 hover:bg-muted/35',
+                          'relative cursor-pointer rounded-xl border px-3 py-2.5 text-left transition-all',
+                          isActiveGear ? preset.activeCardClass : 'border-border/70 bg-background/40 opacity-70 hover:bg-muted/35 hover:opacity-100',
                         )}
+                        aria-pressed={isActiveGear}
                       >
+                        {isActiveGear && (
+                          <span className={clsx('absolute right-2.5 top-2.5 flex h-4 w-4 items-center justify-center rounded-full text-white', preset.solidBgClass)}>
+                            <Check className="h-3 w-3" strokeWidth={3} />
+                          </span>
+                        )}
                         <div className={clsx('text-lg font-bold', isActiveGear ? preset.colorClass : 'text-foreground')}>{getManualGearLabel(preset.gear)}</div>
-                        {!isBs1 && <div className={clsx('mt-1 text-base font-semibold', preset.colorClass)}>{activeLevel.rpm}RPM</div>}
+                        {!isBs1 && <div className={clsx('mt-1 text-base font-semibold', isActiveGear ? preset.colorClass : 'text-muted-foreground')}>{activeLevel.rpm}RPM</div>}
                       </button>
                     );
                   })}
@@ -1698,9 +1121,12 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
                           >
                             <span
                               className={clsx(
-                                'block h-4 w-4 rounded-full border border-border/80 bg-card transition-transform duration-150',
-                                isActivePoint ? `scale-125 ${point.borderClass} ${point.bgClass}` : '',
-                                isPassed && !isActivePoint ? point.bgClass : '',
+                                'block h-4 w-4 rounded-full border-2 transition-all duration-150',
+                                isActivePoint
+                                  ? `scale-125 ${point.dotActiveClass}`
+                                  : isPassed
+                                    ? point.dotPassedClass
+                                    : 'border-border bg-card',
                               )}
                             />
                           </button>
@@ -1710,9 +1136,17 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
                   </div>
 
                   <div className="flex items-start justify-between px-2 text-[11px]">
-                    {manualPoints.map((point) => (
-                      <span key={`${point.key}-label`} className={clsx('w-6 text-center truncate', point.colorClass)}>
-                        {t('fanCurve.manualGear.pointIndex', { index: point.levelIndex + 1 })}
+                    {manualPoints.map((point, index) => (
+                      <span
+                        key={`${point.key}-label`}
+                        className={clsx(
+                          'w-6 text-center truncate',
+                          point.colorClass,
+                          selectedManualPointIndex === index ? 'font-bold' : 'opacity-50',
+                        )}
+                      >
+                        {/* BS1 的四个点就是固件的挡位 1..4，按子级别编号会全部显示成"1档" */}
+                        {t('fanCurve.manualGear.pointIndex', { index: (isBs1 ? point.gearIndex : point.levelIndex) + 1 })}
                       </span>
                     ))}
                   </div>
@@ -1773,10 +1207,44 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
           >
             <div className="h-80 md:h-96 relative">
               {curveChart}
-              <TemperatureIndicator temperature={referenceTemp} chartRef={chartRef} temperatureRange={temperatureRange} />
+              <TemperatureIndicator tempSource={tempSource} chartRef={chartRef} temperatureRange={temperatureRange} />
             </div>
           </div>
         </div>
+
+        {/* 散热收益是一次性的实测报告，与学习/控温策略无关，因此单列一节。 */}
+        <section className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
+          <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <Gauge className="h-4 w-4 text-emerald-500" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="text-sm font-medium text-foreground">{t('fanCurve.benefit.title')}</div>
+                  {benefitSummary && <Badge variant="success">{benefitSummary}</Badge>}
+                </div>
+                <div className="text-xs leading-relaxed text-muted-foreground">{t('fanCurve.benefit.entryDescription')}</div>
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setBenefitOpen(true)}
+              icon={<Gauge className="h-3.5 w-3.5" />}
+            >
+              {t('fanCurve.benefit.entryButton')}
+            </Button>
+          </div>
+        </section>
+
+        <CoolingBenefit
+          open={benefitOpen}
+          onOpenChange={setBenefitOpen}
+          config={config}
+          deviceModel={deviceModel}
+          isConnected={isConnected}
+        />
 
         <section className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
@@ -1803,45 +1271,6 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
           </div>
 
           <div className="mt-3 flex flex-col gap-3 rounded-xl border border-border/70 bg-background/45 p-3">
-            <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3 md:flex-row md:items-center md:justify-between">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="text-xs font-medium text-muted-foreground">{t('fanCurve.learning.predictiveTitle')}</div>
-                  {!smartControl.predictiveBoost && <Badge variant="info">{t('fanCurve.learning.paused')}</Badge>}
-                </div>
-                <div className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('fanCurve.learning.predictiveDescription')}</div>
-              </div>
-              <ToggleSwitch
-                enabled={!!smartControl.predictiveBoost}
-                onChange={handlePredictiveBoostToggle}
-                loading={learningConfigLoading}
-                size="sm"
-                color="blue"
-                srLabel={t('fanCurve.learning.predictiveToggleAria')}
-              />
-            </div>
-
-            {/* 本机风扇联动缓降：仅在能读到本机 CPU/GPU 风扇转速的机型上展示 */}
-            {((temperature?.cpuFanRpm ?? 0) > 0 || (temperature?.gpuFanRpm ?? 0) > 0) && (
-              <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3 md:flex-row md:items-center md:justify-between">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="text-xs font-medium text-muted-foreground">{t('fanCurve.learning.laptopGuardTitle')}</div>
-                    {!(smartControl as any).laptopFanGuard && <Badge variant="info">{t('fanCurve.learning.paused')}</Badge>}
-                  </div>
-                  <div className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('fanCurve.learning.laptopGuardDescription')}</div>
-                </div>
-                <ToggleSwitch
-                  enabled={!!(smartControl as any).laptopFanGuard}
-                  onChange={handleLaptopFanGuardToggle}
-                  loading={learningConfigLoading}
-                  size="sm"
-                  color="blue"
-                  srLabel={t('fanCurve.learning.laptopGuardToggleAria')}
-                />
-              </div>
-            )}
-
             <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
               <div className="min-w-0">
                 <div className="text-xs font-medium text-muted-foreground">{t('fanCurve.learning.biasTitle')}</div>
@@ -1948,171 +1377,6 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
           onConfigChange={onConfigChange}
           isConnected={isConnected}
         />
-
-        <section className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
-          <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                <TriangleAlert className="h-4 w-4 text-orange-500" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="text-sm font-medium text-foreground">{t('fanCurve.avoidance.title')}</div>
-                  {speedAvoidance.enabled && <Badge variant="warning">{t('fanCurve.avoidance.badge')}</Badge>}
-                </div>
-                <div className="text-xs leading-relaxed text-muted-foreground">{t('fanCurve.avoidance.description')}</div>
-              </div>
-            </div>
-            {avoidanceRevealed ? (
-              <ToggleSwitch
-                enabled={!!speedAvoidance.enabled}
-                onChange={(enabled) => updateSpeedAvoidance({ enabled })}
-                loading={featureConfigLoading}
-                size="sm"
-                color="orange"
-                srLabel={t('fanCurve.avoidance.toggleAria')}
-              />
-            ) : (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setAvoidanceConfirmOpen(true)}
-                icon={<TriangleAlert className="h-3.5 w-3.5" />}
-              >
-                {t('fanCurve.avoidance.revealButton')}
-              </Button>
-            )}
-          </div>
-
-          {!avoidanceRevealed && (
-            <div className="mt-3 rounded-xl border border-amber-300/40 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-              {t('fanCurve.avoidance.hiddenHint')}
-            </div>
-          )}
-
-          {avoidanceRevealed && (
-          <>
-          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
-            <div className="flex h-full flex-col rounded-xl border border-border/70 bg-background/45 p-3">
-              <div className="text-xs font-medium text-muted-foreground">{t('fanCurve.avoidance.minTitle')}</div>
-              <div className="mt-1 min-h-10 text-xs leading-relaxed text-muted-foreground">{t('fanCurve.avoidance.minDescription')}</div>
-              <div className="mt-3">
-                <NumberInput
-                  value={speedAvoidance.minRpm}
-                  onChange={(value) => updateSpeedAvoidance({ minRpm: value })}
-                  min={800}
-                  max={4500}
-                  step={50}
-                  suffix="RPM"
-                  disabled={featureConfigLoading}
-                />
-              </div>
-            </div>
-
-            <div className="flex h-full flex-col rounded-xl border border-border/70 bg-background/45 p-3">
-              <div className="text-xs font-medium text-muted-foreground">{t('fanCurve.avoidance.maxTitle')}</div>
-              <div className="mt-1 min-h-10 text-xs leading-relaxed text-muted-foreground">{t('fanCurve.avoidance.maxDescription')}</div>
-              <div className="mt-3">
-                <NumberInput
-                  value={speedAvoidance.maxRpm}
-                  onChange={(value) => updateSpeedAvoidance({ maxRpm: value })}
-                  min={800}
-                  max={4500}
-                  step={50}
-                  suffix="RPM"
-                  disabled={featureConfigLoading}
-                />
-              </div>
-            </div>
-
-            <div className="flex h-full flex-col rounded-xl border border-border/70 bg-background/45 p-3">
-              <div className="text-xs font-medium text-muted-foreground">{t('fanCurve.avoidance.marginTitle')}</div>
-              <div className="mt-1 min-h-10 text-xs leading-relaxed text-muted-foreground">{t('fanCurve.avoidance.marginDescription')}</div>
-              <div className="mt-3">
-                <NumberInput
-                  value={speedAvoidance.marginRpm}
-                  onChange={(value) => updateSpeedAvoidance({ marginRpm: value })}
-                  min={50}
-                  max={500}
-                  step={50}
-                  suffix="RPM"
-                  disabled={featureConfigLoading}
-                />
-              </div>
-            </div>
-
-            <div className="flex h-full flex-col rounded-xl border border-border/70 bg-background/45 p-3">
-              <div className="text-xs font-medium text-muted-foreground">{t('fanCurve.avoidance.bypassTitle')}</div>
-              <div className="mt-1 min-h-10 text-xs leading-relaxed text-muted-foreground">{t('fanCurve.avoidance.bypassDescription')}</div>
-              <div className="mt-3">
-                <NumberInput
-                  value={speedAvoidance.emergencyBypassTemp}
-                  onChange={(value) => updateSpeedAvoidance({ emergencyBypassTemp: value })}
-                  min={60}
-                  max={95}
-                  step={1}
-                  suffix="°C"
-                  disabled={featureConfigLoading}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span className="rounded-full border border-border/70 bg-background/60 px-3 py-1">
-              {t('fanCurve.avoidance.summary', {
-                min: Math.min(speedAvoidance.minRpm, speedAvoidance.maxRpm),
-                max: Math.max(speedAvoidance.minRpm, speedAvoidance.maxRpm),
-                margin: speedAvoidance.marginRpm,
-              })}
-            </span>
-            {speedAvoidance.enabled && fanData?.targetRpm && fanData.targetRpm >= Math.min(speedAvoidance.minRpm, speedAvoidance.maxRpm) && fanData.targetRpm <= Math.max(speedAvoidance.minRpm, speedAvoidance.maxRpm) && (
-              <span className="rounded-full border border-orange-500/40 bg-orange-500/10 px-3 py-1 text-orange-600 dark:text-orange-300">
-                {t('fanCurve.avoidance.activeHint', { rpm: fanData.targetRpm })}
-              </span>
-            )}
-            {!config.autoControl && (
-              <span className="rounded-full border border-border/70 bg-background/60 px-3 py-1">
-                {t('fanCurve.avoidance.autoOnlyHint')}
-              </span>
-            )}
-          </div>
-          </>
-          )}
-
-          <Dialog open={avoidanceConfirmOpen} onOpenChange={setAvoidanceConfirmOpen}>
-            <DialogContent className="max-w-md">
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <TriangleAlert className="h-4 w-4 text-amber-500" />
-                  {t('fanCurve.avoidance.confirmTitle')}
-                </DialogTitle>
-                <DialogDescription asChild>
-                  <div className="mt-1 space-y-2 rounded-xl border border-amber-300/40 bg-amber-500/10 p-3 text-left text-sm leading-relaxed text-foreground">
-                    <p>{t('fanCurve.avoidance.confirmBody1')}</p>
-                    <p>{t('fanCurve.avoidance.confirmBody2')}</p>
-                  </div>
-                </DialogDescription>
-              </DialogHeader>
-              <DialogFooter>
-                <Button variant="secondary" size="sm" onClick={() => setAvoidanceConfirmOpen(false)} icon={<X className="h-3.5 w-3.5" />}>
-                  {t('common.actions.cancel')}
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    setAvoidanceRevealed(true);
-                    setAvoidanceConfirmOpen(false);
-                  }}
-                  icon={<Check className="h-3.5 w-3.5" />}
-                >
-                  {t('fanCurve.avoidance.confirmAccept')}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        </section>
 
         <section className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -2270,253 +1534,7 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, f
           )}
         </section>
 
-        <section ref={historyDetailsRef} className="rounded-2xl border border-border/70 bg-card p-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <History className="h-4 w-4 text-primary" />
-              <div>
-                <div className="text-sm font-medium text-foreground">{t('fanCurve.history.detailsTitle')}</div>
-                <div className="text-xs text-muted-foreground">{t('fanCurve.history.detailsDescription')}</div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <ToggleSwitch
-                enabled={temperatureHistoryEnabled}
-                onChange={setTemperatureHistoryEnabled}
-                loading={temperatureHistorySaving}
-                label={temperatureHistorySaving ? t('fanCurve.history.saving') : t('fanCurve.history.backgroundRecording')}
-                size="sm"
-                color="blue"
-              />
-            </div>
-          </div>
-
-          {temperatureHistory.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border/70 bg-background/35 px-4 py-8 text-center text-sm text-muted-foreground">
-              {temperatureHistoryEnabled ? t('fanCurve.history.emptyEnabled') : t('fanCurve.history.emptyDisabled')}
-            </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
-                {[
-                  [t('fanCurve.history.summary.cpuPeak'), historySummary.cpuPeak ? `${historySummary.cpuPeak}°C` : '--', historySummary.cpuAverage ? t('fanCurve.history.summary.averageTemperature', { value: historySummary.cpuAverage }) : t('fanCurve.history.summary.noCpuTemperature')],
-                  [t('fanCurve.history.summary.gpuPeak'), historySummary.gpuPeak ? `${historySummary.gpuPeak}°C` : '--', historySummary.gpuAverage ? t('fanCurve.history.summary.averageTemperature', { value: historySummary.gpuAverage }) : t('fanCurve.history.summary.noGpuTemperature')],
-                  [t('fanCurve.history.summary.cpuPowerPeak'), historySummary.cpuPowerPeak ? `${historySummary.cpuPowerPeak.toFixed(1)} W` : '--', historySummary.cpuPowerAverage ? t('fanCurve.history.summary.averagePower', { value: historySummary.cpuPowerAverage.toFixed(1) }) : t('fanCurve.history.summary.noCpuPower')],
-                  [t('fanCurve.history.summary.gpuPowerPeak'), historySummary.gpuPowerPeak ? `${historySummary.gpuPowerPeak.toFixed(1)} W` : '--', historySummary.gpuPowerAverage ? t('fanCurve.history.summary.averagePower', { value: historySummary.gpuPowerAverage.toFixed(1) }) : t('fanCurve.history.summary.noGpuPower')],
-                  [t('fanCurve.history.summary.fanPeak'), historySummary.fanPeak ? `${historySummary.fanPeak} RPM` : '--', historySummary.fanAverage ? t('fanCurve.history.summary.averageFan', { value: historySummary.fanAverage }) : t('fanCurve.history.summary.noFanData')],
-                ].map(([label, value, hint]) => (
-                  <div key={label} className="min-w-0 rounded-xl border border-border/70 bg-background/35 p-2.5">
-                    <div className="truncate text-[11px] text-muted-foreground" title={label}>{label}</div>
-                    <div className="mt-1 truncate text-sm font-semibold text-foreground" title={value}>{value}</div>
-                    <div className="mt-1 truncate text-[11px] text-muted-foreground" title={hint}>{hint}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="rounded-xl border border-border/70 bg-background/35 p-3 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <div className="text-xs font-medium text-muted-foreground">{t('fanCurve.history.recentTrend')}</div>
-                    {historyZoomDomain ? (
-                      <button
-                        type="button"
-                        onClick={resetHistoryZoom}
-                        className="cursor-pointer rounded-full border border-border/70 bg-card px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        {t('fanCurve.history.resetZoom')}
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-muted-foreground/60">{t('fanCurve.history.zoomHint')}</span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {historySeriesMeta.map((series) => (
-                      <button
-                        key={series.key}
-                        type="button"
-                        onClick={() => toggleHistorySeries(series.key)}
-                        className={clsx(
-                          'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors',
-                          historySeriesVisibility[series.key]
-                            ? 'border-border bg-card text-foreground'
-                            : 'border-border/60 bg-transparent text-muted-foreground/65',
-                        )}
-                      >
-                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: series.color }} />
-                        {series.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {historyChartData.length < 2 ? (
-                  <div className="flex h-64 items-center justify-center text-sm text-muted-foreground">{t('fanCurve.history.waitingMoreSamples')}</div>
-                ) : (
-                  <div className="h-72 select-none">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart
-                        data={zoomedHistoryChartData}
-                        syncId="historyTrend"
-                        margin={{ top: 12, right: 16, left: 4, bottom: 8 }}
-                        onMouseDown={handleHistoryZoomMouseDown}
-                        onMouseMove={handleHistoryZoomMouseMove}
-                        onMouseUp={handleHistoryZoomMouseUp}
-                        onMouseLeave={handleHistoryZoomMouseUp}
-                        onDoubleClick={resetHistoryZoom}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                        <XAxis
-                          dataKey="timestamp"
-                          type="number"
-                          domain={['dataMin', 'dataMax']}
-                          tickFormatter={(value) => formatHistoryTime(Number(value), locale)}
-                          tickLine={false}
-                          minTickGap={24}
-                          axisLine={{ stroke: 'var(--chart-axis)' }}
-                          tick={{ fill: 'var(--chart-tick)', fontSize: 11 }}
-                        />
-                        <YAxis
-                          yAxisId="temp"
-                          type="number"
-                          domain={historyTempDomain}
-                          tickLine={false}
-                          axisLine={{ stroke: 'var(--chart-axis)' }}
-                          tick={{ fill: 'var(--chart-tick)', fontSize: 11 }}
-                          width={44}
-                        />
-                        <YAxis
-                          yAxisId="fan"
-                          orientation="right"
-                          type="number"
-                          domain={[0, historyFanMax]}
-                          tickLine={false}
-                          axisLine={{ stroke: 'var(--chart-axis)' }}
-                          tick={{ fill: 'var(--chart-tick)', fontSize: 11 }}
-                          width={52}
-                        />
-                        <RechartsTooltip
-                          content={<HistoryTrendTooltip locale={locale} meta={historySeriesMeta} visibility={historySeriesVisibility} />}
-                        />
-                        {timelineEventLayout.map(({ event, row, anchorEnd }, index) => {
-                          const markerColor = event.type === 'disconnect' ? '#ef4444' : event.type === 'resume' ? '#8b5cf6' : '#0ea5e9';
-                          return (
-                            <ReferenceLine
-                              key={`${event.timestamp}-${event.type}-${index}`}
-                              x={event.timestamp}
-                              yAxisId="temp"
-                              stroke={markerColor}
-                              strokeDasharray="4 3"
-                              label={(labelProps: { viewBox?: { x?: number; y?: number } }) => {
-                                const x = labelProps.viewBox?.x ?? 0;
-                                const yTop = labelProps.viewBox?.y ?? 0;
-                                return (
-                                  <text
-                                    x={x}
-                                    y={yTop + 10 + row * 12}
-                                    dx={anchorEnd ? -5 : 5}
-                                    textAnchor={anchorEnd ? 'end' : 'start'}
-                                    fontSize={10}
-                                    fontWeight={500}
-                                    fill={markerColor}
-                                  >
-                                    {event.label}
-                                  </text>
-                                );
-                              }}
-                            />
-                          );
-                        })}
-                        {historySeriesVisibility.cpu && <Line yAxisId="temp" type="monotone" dataKey="cpuTemp" stroke="#2f6df6" strokeWidth={2.3} dot={false} activeDot={false} isAnimationActive={false} connectNulls />}
-                        {historySeriesVisibility.gpu && <Line yAxisId="temp" type="monotone" dataKey="gpuTemp" stroke="#f97316" strokeWidth={2.3} dot={false} activeDot={false} isAnimationActive={false} connectNulls />}
-                        {historySeriesVisibility.fan && <Line yAxisId="fan" type="monotone" dataKey="fanRpm" stroke="#10b981" strokeWidth={2} dot={false} activeDot={false} isAnimationActive={false} connectNulls />}
-                        {hasLaptopFanHistory && historySeriesVisibility.cpuFan && <Line yAxisId="fan" type="monotone" dataKey="cpuFanRpm" stroke="#0ea5e9" strokeWidth={1.8} strokeDasharray="6 3" dot={false} activeDot={false} isAnimationActive={false} connectNulls />}
-                        {hasLaptopFanHistory && historySeriesVisibility.gpuFan && <Line yAxisId="fan" type="monotone" dataKey="gpuFanRpm" stroke="#84cc16" strokeWidth={1.8} strokeDasharray="6 3" dot={false} activeDot={false} isAnimationActive={false} connectNulls />}
-                        {historyZoomSelect && historyZoomSelect.start !== historyZoomSelect.end && (
-                          <ReferenceArea
-                            yAxisId="temp"
-                            x1={Math.min(historyZoomSelect.start, historyZoomSelect.end)}
-                            x2={Math.max(historyZoomSelect.start, historyZoomSelect.end)}
-                            fill="var(--chart-axis)"
-                            fillOpacity={0.15}
-                            strokeOpacity={0}
-                          />
-                        )}
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                )}
-
-                {historyPowerMax > 0 && (historySeriesVisibility.cpuPower || historySeriesVisibility.gpuPower) && (
-                  <div className="border-t border-border/60 pt-3">
-                    <div className="mb-2 text-xs font-medium text-muted-foreground">{t('fanCurve.history.powerTrend')}</div>
-                    <div className="h-48 select-none">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart
-                          data={zoomedHistoryChartData}
-                          syncId="historyTrend"
-                          margin={{ top: 8, right: 16, left: 4, bottom: 8 }}
-                          onMouseDown={handleHistoryZoomMouseDown}
-                          onMouseMove={handleHistoryZoomMouseMove}
-                          onMouseUp={handleHistoryZoomMouseUp}
-                          onMouseLeave={handleHistoryZoomMouseUp}
-                          onDoubleClick={resetHistoryZoom}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                          <XAxis
-                            dataKey="timestamp"
-                            type="number"
-                            domain={['dataMin', 'dataMax']}
-                            tickFormatter={(value) => formatHistoryTime(Number(value), locale)}
-                            tickLine={false}
-                            minTickGap={24}
-                            axisLine={{ stroke: 'var(--chart-axis)' }}
-                            tick={{ fill: 'var(--chart-tick)', fontSize: 11 }}
-                          />
-                          <YAxis
-                            yAxisId="power"
-                            type="number"
-                            domain={[0, historyPowerMax]}
-                            tickLine={false}
-                            axisLine={{ stroke: 'var(--chart-axis)' }}
-                            tick={{ fill: 'var(--chart-tick)', fontSize: 11 }}
-                            width={44}
-                            unit=" W"
-                          />
-                          <YAxis
-                            yAxisId="powerRight"
-                            orientation="right"
-                            type="number"
-                            domain={[0, historyPowerMax]}
-                            tickLine={false}
-                            axisLine={{ stroke: 'var(--chart-axis)' }}
-                            tick={{ fill: 'var(--chart-tick)', fontSize: 11 }}
-                            width={52}
-                            unit=" W"
-                          />
-                          <RechartsTooltip
-                            content={<HistoryTrendTooltip locale={locale} meta={historySeriesMeta} visibility={historySeriesVisibility} />}
-                          />
-                          {historySeriesVisibility.cpuPower && <Line yAxisId="power" type="monotone" dataKey="cpuPower" stroke="#8b5cf6" strokeWidth={2.2} dot={false} activeDot={false} isAnimationActive={false} connectNulls />}
-                          {historySeriesVisibility.gpuPower && <Line yAxisId="power" type="monotone" dataKey="gpuPower" stroke="#ec4899" strokeWidth={2.2} dot={false} activeDot={false} isAnimationActive={false} connectNulls />}
-                          {historyZoomSelect && historyZoomSelect.start !== historyZoomSelect.end && (
-                            <ReferenceArea
-                              yAxisId="power"
-                              x1={Math.min(historyZoomSelect.start, historyZoomSelect.end)}
-                              x2={Math.max(historyZoomSelect.start, historyZoomSelect.end)}
-                              fill="var(--chart-axis)"
-                              fillOpacity={0.15}
-                              strokeOpacity={0}
-                            />
-                          )}
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </section>
+        <HistoryDetailsSection sectionRef={historyDetailsRef} timelineEvents={timelineEvents} />
 
         {/* ── 新增曲线方案弹窗 ── */}
         <Dialog open={createProfileDialogOpen} onOpenChange={setCreateProfileDialogOpen}>

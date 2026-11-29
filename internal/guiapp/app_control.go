@@ -5,22 +5,27 @@ import (
 	"fmt"
 
 	"github.com/TIANLI0/THRM/internal/ipc"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // ShowWindow 显示主窗口
 func (a *App) ShowWindow() {
-	if a.ctx != nil {
-		runtime.WindowShow(a.ctx)
-		runtime.WindowSetAlwaysOnTop(a.ctx, false)
+	if a.window != nil {
+		a.window.Show().SetAlwaysOnTop(false)
 	}
 }
 
 // HideWindow 隐藏主窗口到托盘
 func (a *App) HideWindow() {
-	if a.ctx != nil {
+	if a.window != nil {
 		a.captureWindowState()
-		runtime.WindowHide(a.ctx)
+		a.window.Hide()
+	}
+}
+
+// quit 退出 GUI 进程。服务的 ServiceShutdown 会随后执行。
+func (a *App) quit() {
+	if a.app != nil {
+		a.app.Quit()
 	}
 }
 
@@ -28,37 +33,52 @@ func (a *App) HideWindow() {
 func (a *App) QuitApp() {
 	guiLogger.Info("GUI 请求退出")
 
+	// 先让看护协程停手，否则它会把随后关闭的连接当成"核心掉线"而尝试重连。
+	a.shuttingDown.Store(true)
 	a.captureWindowState()
 
 	if a.ipcClient != nil {
 		a.ipcClient.Close()
 	}
 
-	if a.ctx != nil {
-		runtime.Quit(a.ctx)
-	}
+	a.quit()
 }
 
 // QuitAll 完全退出应用（包括核心服务）
 func (a *App) QuitAll() {
 	guiLogger.Info("GUI 请求完全退出（包括核心服务）")
 
+	// 必须在通知核心退出之前置位：否则核心退出与本进程退出之间的窗口里，
+	// 看护协程会把核心当成掉线并把它重新拉起来。
+	a.shuttingDown.Store(true)
 	a.captureWindowState()
 
-	a.sendRequest(ipc.ReqQuitApp, nil)
+	a.requestCoreQuit()
 
 	if a.ipcClient != nil {
 		a.ipcClient.Close()
 	}
 
-	if a.ctx != nil {
-		runtime.Quit(a.ctx)
-	}
+	a.quit()
 }
 
-// InitSystemTray 初始化系统托盘（保持API兼容，实际由核心服务处理）
-func (a *App) InitSystemTray() {
-	// 托盘由核心服务管理，GUI 不需要处理
+// requestCoreQuit 通知核心退出。只用现有连接，断开时至多直连一次仍在运行的核心；
+// 不走 sendRequest，因为那条路径在未连接时会 EnsureCoreServiceRunning——
+// 为了发一条退出指令先把核心拉起来毫无意义。
+func (a *App) requestCoreQuit() {
+	if a.ipcClient == nil {
+		return
+	}
+	if !a.ipcClient.IsConnected() {
+		if err := a.ipcClient.Connect(); err != nil {
+			guiLogger.Infof("核心服务未连接，跳过退出通知: %v", err)
+			return
+		}
+	}
+	timeout, _ := ipcRequestPolicy(ipc.ReqQuitApp)
+	if _, err := a.ipcClient.SendRequestWithTimeout(ipc.ReqQuitApp, nil, timeout); err != nil {
+		guiLogger.Warnf("通知核心服务退出失败: %v", err)
+	}
 }
 
 // UpdateGuiResponseTime 更新GUI响应时间（供前端调用）

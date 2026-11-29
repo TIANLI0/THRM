@@ -4,12 +4,14 @@ package device
 import (
 	"encoding/binary"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/TIANLI0/THRM/internal/deviceproto"
+	"github.com/TIANLI0/THRM/internal/logger"
 	"github.com/TIANLI0/THRM/internal/types"
 	"github.com/sstallion/go-hid"
 )
@@ -28,6 +30,81 @@ const (
 )
 
 var supportedHIDProductIDs = []uint16{ProductIDBS2PRO, ProductIDBS3, ProductIDBS3PRO, ProductIDBS2}
+
+// hidAbsentSummaryEvery 是"连续未发现 HID 设备"时输出一条 Info 汇总的间隔（按尝试次数）。
+// 连续失败的第一次照常记录，之后只在 Debug 级别记录，避免设备不在时日志被重连刷屏。
+const hidAbsentSummaryEvery = 20
+
+// hidCandidate 是一次枚举中某个受支持产品 ID 的待打开接口。
+type hidCandidate struct {
+	productID uint16
+	path      string
+	// 枚举时系统已经读到的字符串。连接时直接用它们，不再调用 GetDeviceInfo：
+	// 那会向设备同步请求字符串描述符，蓝牙 HID 设备不响应时（典型是刚唤醒）可能长时间
+	// 阻塞，而 connect 全程持有 m.mutex。
+	manufacturer string
+	product      string
+	serial       string
+}
+
+// enumerateVendorHID 一次性枚举指定厂商的全部 HID 接口（保持系统枚举顺序）。
+// 测试可替换。
+var enumerateVendorHID = func(vendorID uint16) []hidCandidate {
+	var found []hidCandidate
+	_ = hid.Enumerate(vendorID, 0, func(info *hid.DeviceInfo) error {
+		if info.VendorID == vendorID {
+			found = append(found, hidCandidate{
+				productID:    info.ProductID,
+				path:         info.Path,
+				manufacturer: info.MfrStr,
+				product:      info.ProductStr,
+				serial:       info.SerialNbr,
+			})
+		}
+		return nil
+	})
+	return found
+}
+
+// pickHIDCandidates 按 priority 顺序为每个产品 ID 选出枚举顺序中的第一个接口，
+// 与逐个调用 hid.OpenFirst(vendorID, productID) 的选取结果一致。
+// hidConnectionInfo 用枚举时拿到的字符串组装连接信息，缺失的字段按原来的约定回退。
+func hidConnectionInfo(candidate hidCandidate, modelName string) map[string]string {
+	orDefault := func(value, fallback string) string {
+		if value == "" {
+			return fallback
+		}
+		return value
+	}
+	return map[string]string{
+		"manufacturer": orDefault(candidate.manufacturer, "Unknown"),
+		"product":      orDefault(candidate.product, modelName),
+		"serial":       orDefault(candidate.serial, "Unknown"),
+		"model":        modelName,
+		"productId":    fmt.Sprintf("0x%04X", candidate.productID),
+	}
+}
+
+func pickHIDCandidates(found []hidCandidate, priority []uint16) []hidCandidate {
+	picked := make([]hidCandidate, 0, len(priority))
+	for _, productID := range priority {
+		for _, candidate := range found {
+			if candidate.productID == productID {
+				picked = append(picked, candidate)
+				break
+			}
+		}
+	}
+	return picked
+}
+
+func supportedHIDProductIDsText() string {
+	parts := make([]string, 0, len(supportedHIDProductIDs))
+	for _, productID := range supportedHIDProductIDs {
+		parts = append(parts, fmt.Sprintf("0x%04X", productID))
+	}
+	return strings.Join(parts, "/")
+}
 
 // idleBLEScanCooldown 限制“本会话从未连接成功”时自动重连的 BLE 扫描频率。
 //
@@ -55,11 +132,54 @@ func shouldSkipBLEFallback(preferLastTransport bool, lastDeviceType string, sinc
 	}
 }
 
+// realtimeWriteErrorDecay 是实时转速写入失败计数的有效期。
+//
+// 该计数原先只在写入成功时归零，而稳态智能控温下 shouldSendTargetRPM 会把相邻两次
+// 写入拉开到几分钟乃至更久（转速不变就不下发）。于是三次相隔数小时的蓝牙瞬时抖动会被
+// 当成"连续失败"，触发一次毫无必要的主动断开重连——用户看到的就是"偶尔莫名断连"。
+// 超过该间隔的旧失败不再计入连续性判定。
+const realtimeWriteErrorDecay = 2 * time.Minute
+
+// realtimeWriteErrorsExpired 判断距上次写入失败是否已超过有效期。
+// 零值 lastErrorAt 表示本次连接尚无失败记录。
+func realtimeWriteErrorsExpired(lastErrorAt, now time.Time) bool {
+	if lastErrorAt.IsZero() {
+		return false
+	}
+	return now.Sub(lastErrorAt) > realtimeWriteErrorDecay
+}
+
 const (
 	maxConsecutiveReadErrors          = 20
 	maxConsecutiveRealtimeWriteErrors = 3
-	hidReadTimeout                    = time.Second
-	hidReadErrorRetryDelay            = 500 * time.Millisecond
+	realtimeWakeKickRPM               = 1700
+	realtimeWakeKickDuration          = 450 * time.Millisecond
+	realtimeWakeVerifyDelay           = 3 * time.Second
+	gearSelectionVerifyTimeout        = 1400 * time.Millisecond
+	hidReadPollInterval               = 100 * time.Millisecond
+	// hidIdleReadPollInterval 是后台空闲（无前台 GUI，判据见 SetIdlePolling）时的轮询间隔。
+	// HID 句柄设为非阻塞后，读循环靠"空转即休眠"来避免占满 CPU，这意味着常驻
+	// 10 次/秒的唤醒。空闲时没人消费实时转速（托盘 5 秒才刷新一次），
+	// 放慢到 2 次/秒可显著降低后台唤醒频率与笔电待机功耗。
+	hidIdleReadPollInterval = 500 * time.Millisecond
+	// hidBusyReadPollInterval 是多命令事务进行中的空转休眠间隔。灯效上传要连发
+	// 35 条命令并逐条等待 ACK；按 100ms/500ms 轮询，一次上传要占用设备锁 3.5s
+	// 乃至 17s，期间所有 0xEF 状态帧都会被丢弃，空闲模式下更是逼近 900ms 的
+	// 响应超时。事务期间改用毫秒级轮询把整个上传压回几百毫秒。
+	hidBusyReadPollInterval = 2 * time.Millisecond
+	hidReadErrorRetryDelay  = 500 * time.Millisecond
+
+	// gearRPMSlotCount 是固件挡位转速表的槽位数（0x26 的挡位索引 0..3）。
+	gearRPMSlotCount = 4
+
+	// flashWriteSpacing 是两条"会让固件擦写数据闪存"的命令之间强制拉开的最小间隔。
+	//
+	// 固件的闪存例程（RAM 0x200006ae）开头会把 PFIC->IRER[0]/[1] 全写 1，
+	// 连蓝牙链路层自己的 LLE/BB 中断一起关掉，直到一整页 256 字节擦除并回写完成。
+	// 连着下发多条落盘命令等于连续制造多个中断黑窗；HID over USB 只是被延迟，
+	// 但蓝牙连接下足以错过连续几个连接事件，攒够就是 supervision timeout 掉线，
+	// 用户看到的就是"散热器偶发重启"。留出几个连接间隔让链路自己恢复。
+	flashWriteSpacing = 150 * time.Millisecond
 )
 
 func modelNameForProductID(productID uint16) string {
@@ -79,22 +199,71 @@ func modelNameForProductID(productID uint16) string {
 
 // Manager 设备管理器
 type Manager struct {
-	device           *hid.Device
-	isConnected      bool
-	productID        uint16 // 当前连接的产品ID
-	deviceType       string // "hid" 或 "ble"
-	lastDeviceType   string // last successful transport, retained across disconnects
-	mutex            sync.RWMutex
-	logger           types.Logger
-	currentFanData   atomic.Pointer[types.FanData]
-	connectionGen    atomic.Uint64
-	debugCapture     atomic.Bool
-	lastCommandedRPM int
-	hasCommandedRPM  bool
-	realtimeMode     bool
+	device              *hid.Device
+	hidReportFormat     hidReportFormat
+	isConnected         bool
+	productID           uint16 // 当前连接的产品ID
+	deviceType          string // "hid" 或 "ble"
+	lastDeviceType      string // last successful transport, retained across disconnects
+	mutex               sync.RWMutex
+	logger              types.Logger
+	currentFanData      atomic.Pointer[types.FanData]
+	connectionGen       atomic.Uint64
+	debugCapture        atomic.Bool
+	idlePolling         atomic.Bool
+	lastCommandedRPM    int
+	hasCommandedRPM     bool
+	realtimeMode        bool
+	realtimeWakeGen     uint64
+	lightConfig         types.LightStripConfig
+	hasLightConfig      bool
+	lastLightProgram    lightProgram
+	hasLightProgram     bool
+	smartLightPreset    byte
+	hasSmartLightPreset bool
+	// smartLightBandIndex 是当前生效的温度区间下标，回差判定与界面展示都依赖它。
+	smartLightBandIndex int
+	// smartLightTemperature 是最近一次参与判定的温度，仅用于展示。
+	smartLightTemperature   int
+	smartLightPendingPreset byte
+	smartLightPendingSince  time.Time
+	smartLightLastAttempt   time.Time
+
+	// Firmware commands 0x46 (RGB enable) and 0x48 (gear light) erase and
+	// reprogram a 256-byte data-flash page on every call, and unlike 0x0C/0x0D
+	// they do not compare against the value already stored. Caching the last
+	// acknowledged value lets the host drop the redundant writes that a
+	// reconnect replay would otherwise issue, which is the main source of
+	// back-to-back flash cycles during a reconnect.
+	rgbEnabled    bool
+	hasRGBEnabled bool
+
+	// deviceGearRPM 缓存设备侧四个挡位槽当前存的转速。
+	//
+	// 0x26 同样每次调用都擦写一页数据闪存且不比较新旧值，但它比 0x46/0x48 麻烦：
+	// 除了写转速，它还负责换挡（清实时标志 + 写当前挡位）。所以转速没变时不能
+	// 整条跳过，只能改用"只换挡、不落盘"的 0x08。缓存由 0x27 读回播种。
+	deviceGearRPM    [gearRPMSlotCount]int
+	hasDeviceGearRPM [gearRPMSlotCount]bool
+
+	// lastFlashWriteAt 是最近一次下发落盘命令的时间，用于 flashWriteSpacing 限频。
+	lastFlashWriteAt time.Time
+	// controllerTier 是 0x07 读回的控制器能力档位，决定哪些挡位真的能选中。
+	controllerTier    int
+	hasControllerTier bool
+	gearLightEnabled  bool
+	hasGearLight      bool
 
 	consecutiveRealtimeWriteErrors int
 	realtimeWriteRecoveryScheduled bool
+	lastRealtimeWriteErrorAt       time.Time
+
+	// activeTransactions 统计正在等待 ACK 的多命令事务（灯效上传、挡位写入等）。
+	// 大于 0 时读循环改用 hidBusyReadPollInterval，使 ACK 在毫秒级返回，
+	// 而不是被空闲轮询间隔拖到接近 deviceResponseTimeout。
+	activeTransactions atomic.Int32
+	// txWake 用于立刻打断读循环当前的空转休眠，让事务的第一条命令也能快速拿到 ACK。
+	txWake chan struct{}
 
 	// HID 监控协程生命周期（监控协程是 HID 句柄的唯一拥有者，负责最终关闭）。
 	monitorStop        chan struct{}
@@ -106,20 +275,25 @@ type Manager struct {
 	bleManager *BLEManager
 	// lastBLEScanAt 记录最近一次自动重连触发 BLE 扫描的时间，用于空闲冷却限频。
 	lastBLEScanAt time.Time
+	// hidAbsentStreak 是连续"枚举不到任何受支持 HID 接口"的连接尝试次数（受 mutex 保护）。
+	hidAbsentStreak int
 
 	// 回调函数
 	onFanDataUpdate func(data *types.FanData)
 	onDisconnect    func()
 
-	// lightCmdBuf 是发送灯效命令时复用的 65 字节缓冲。
-	// Why: 一次设灯效要发 30+ 帧，旧实现每帧 append + make，~35 次堆分配。
-	// 该缓冲只在持有 m.mutex 的灯效命令路径上使用，是线程安全的。
-	lightCmdBuf [65]byte
-
 	debugMutex  sync.Mutex
 	debugSeq    uint64
 	debugFrames []types.DeviceDebugFrame
 	queryMutex  sync.Mutex
+	responses   *responseBroker
+	linkHealth  hidLinkHealth
+	// hidapi's Windows write timeout leaves its OVERLAPPED request pending.
+	// Reusing that handle can reuse the same native I/O state and report buffer.
+	hidWritePoisoned error
+	// Keep buffers alive until their owning native handle is closed, including
+	// detached pre-suspend handles that may finish closing after a reconnect.
+	pendingHIDWrites map[*hid.Device][]byte
 }
 
 // NewManager 创建新的设备管理器
@@ -127,6 +301,10 @@ func NewManager(logger types.Logger) *Manager {
 	return &Manager{
 		logger:     logger,
 		bleManager: NewBLEManager(logger),
+		responses:  newResponseBroker(),
+		txWake:     make(chan struct{}, 1),
+		// -1 表示"尚未判定过任何温度区间"，与合法下标 0 区分开。
+		smartLightBandIndex: -1,
 	}
 }
 
@@ -144,11 +322,57 @@ func (m *Manager) SeedLastTransport(transport string) {
 	}
 }
 
+// ReconnectPollingRelaxable 报告周期性自动重连能否放慢：仅当最近一次连接尝试连一个受支持的
+// HID 接口都没枚举到、且下一次自动重连也不会做 BS1 的 BLE 扫描时为真。
+//
+// 此时设备确实不在，下一次自动重连只会重复一遍注定落空的 HID 枚举，由 HID 接口到达通知
+// 负责及时发现设备即可。接口存在但打开失败（被其他程序占用等）、或本会话在用 BS1 时
+// 返回 false，调用方应保持原有重试频率。
+func (m *Manager) ReconnectPollingRelaxable() bool {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+	if m.isConnected || m.hidAbsentStreak == 0 {
+		return false
+	}
+	var sinceLastBLEScan time.Duration = -1
+	if !m.lastBLEScanAt.IsZero() {
+		sinceLastBLEScan = time.Since(m.lastBLEScanAt)
+	}
+	return shouldSkipBLEFallback(true, m.lastDeviceType, sinceLastBLEScan)
+}
+
 // SetCallbacks 设置回调函数
 func (m *Manager) SetCallbacks(onFanDataUpdate func(data *types.FanData), onDisconnect func()) {
 	m.onFanDataUpdate = onFanDataUpdate
 	m.onDisconnect = onDisconnect
-	m.bleManager.SetCallbacks(onFanDataUpdate, onDisconnect)
+	m.bleManager.SetCallbacks(onFanDataUpdate, m.handleBLELinkLost)
+}
+
+// handleBLELinkLost 处理 BS1 的意外断开（保活包写入失败）。
+//
+// BLEManager 只能复位它自己的连接标记，Manager 的连接状态必须在这里同步清掉。
+// 否则 connect() 看到 m.isConnected 仍为 true 就直接返回成功、根本不去扫描，
+// 之后每次写入都报"BLE 设备未连接"，只能重启程序才能恢复（issue #43）。
+func (m *Manager) handleBLELinkLost() {
+	m.mutex.Lock()
+	// 显式断开可能已经抢先复位并自行发出回调，或者这期间已经建立了新连接，
+	// 这两种情况都不能再动连接状态。
+	if !m.isConnected || m.deviceType != types.DeviceTypeBLE || m.bleManager.IsConnected() {
+		m.mutex.Unlock()
+		return
+	}
+	m.isConnected = false
+	m.deviceType = ""
+	m.currentFanData.Store(nil)
+	m.resetRealtimeControlStateLocked()
+	m.resetLightStateCacheLocked()
+	onDisconnect := m.onDisconnect
+	m.mutex.Unlock()
+
+	m.logInfo("设备连接已断开")
+	if onDisconnect != nil {
+		onDisconnect()
+	}
 }
 
 // SetDebugCapture controls expensive raw HID frame capture. Normal background
@@ -194,16 +418,42 @@ func (m *Manager) connect(preferLastTransport bool) (bool, map[string]string) {
 	var device *hid.Device
 	var err error
 
+	// 只枚举一次本厂商的 HID 接口，再按 supportedHIDProductIDs 的优先级逐个打开。
+	// 原先对每个产品 ID 各调一次 hid.OpenFirst，而它内部每次都是一遍完整的系统 HID
+	// 枚举：散热器不在时，健康检查每 30 秒就要枚举 4 遍、写 4 条错误日志。
+	// 选取语义与 OpenFirst 完全一致：每个产品 ID 取枚举顺序中的第一个接口，
+	// 打开失败就换下一个产品 ID。
+	candidates := pickHIDCandidates(enumerateVendorHID(VendorID), supportedHIDProductIDs)
+	quietAbsent := false
+	if len(candidates) == 0 {
+		m.hidAbsentStreak++
+		quietAbsent = preferLastTransport && m.hidAbsentStreak > 1
+		switch {
+		case !quietAbsent:
+			m.logError("未找到受支持的 HID 设备 - 厂商ID: 0x%04X, 产品ID: %s", VendorID, supportedHIDProductIDsText())
+		case m.hidAbsentStreak%hidAbsentSummaryEvery == 0:
+			m.logInfo("仍未找到受支持的 HID 设备（已连续 %d 次自动重连未发现设备）", m.hidAbsentStreak)
+		default:
+			m.logDebug("未找到受支持的 HID 设备（连续第 %d 次）", m.hidAbsentStreak)
+		}
+	} else {
+		m.hidAbsentStreak = 0
+	}
+
 	var connectedProductID uint16
-	for _, productID := range supportedHIDProductIDs {
+	var connectedCandidate hidCandidate
+	for _, candidate := range candidates {
+		productID := candidate.productID
 		m.logInfo("正在连接设备 - 厂商ID: 0x%04X, 产品ID: 0x%04X", VendorID, productID)
 
-		device, err = hid.OpenFirst(VendorID, productID)
+		device, err = hid.OpenPath(candidate.path)
 		if err == nil {
 			m.logInfo("成功连接到产品ID: 0x%04X", productID)
 			connectedProductID = productID
+			connectedCandidate = candidate
 			break
 		} else {
+			device = nil
 			m.logError("产品ID 0x%04X 连接失败: %v", productID, err)
 		}
 	}
@@ -211,13 +461,16 @@ func (m *Manager) connect(preferLastTransport bool) (bool, map[string]string) {
 	if err == nil && device != nil {
 		// HID 连接成功 (BS2/BS2PRO/BS3/BS3PRO)
 		m.device = device
+		m.hidWritePoisoned = nil
+		m.configureHIDReportFormatLocked(device)
 		m.isConnected = true
 		m.productID = connectedProductID
 		m.deviceType = types.DeviceTypeHID
 		m.lastDeviceType = types.DeviceTypeHID
 		m.currentFanData.Store(nil)
 		m.resetRealtimeControlStateLocked()
-		m.connectionGen.Add(1)
+		generation := m.connectionGen.Add(1)
+		m.linkHealth.reset(generation)
 
 		// 为本次连接创建独立的监控生命周期信号。
 		m.monitorStop = make(chan struct{})
@@ -227,33 +480,42 @@ func (m *Manager) connect(preferLastTransport bool) (bool, map[string]string) {
 
 		modelName := modelNameForProductID(connectedProductID)
 
-		// 获取设备信息
-		deviceInfo, infoErr := device.GetDeviceInfo()
-		var info map[string]string
-		if infoErr == nil {
-			m.logInfo("设备连接成功: %s %s (型号: %s)", deviceInfo.MfrStr, deviceInfo.ProductStr, modelName)
-			info = map[string]string{
-				"manufacturer": deviceInfo.MfrStr,
-				"product":      deviceInfo.ProductStr,
-				"serial":       deviceInfo.SerialNbr,
-				"model":        modelName,
-				"productId":    fmt.Sprintf("0x%04X", connectedProductID),
-			}
-		} else {
-			m.logError("设备连接成功,但获取设备信息失败: %v", infoErr)
-			info = map[string]string{
-				"manufacturer": "Unknown",
-				"product":      modelName,
-				"serial":       "Unknown",
-				"model":        modelName,
-				"productId":    fmt.Sprintf("0x%04X", connectedProductID),
-			}
-		}
+		info := hidConnectionInfo(connectedCandidate, modelName)
+		m.logInfo("设备连接成功: %s %s (型号: %s)", info["manufacturer"], info["product"], modelName)
 
 		// 开始监控设备数据（显式传入本次连接的句柄与信号，避免与后续重连串扰）
-		go m.monitorDeviceData(device, m.monitorStop, m.monitorDone)
+		go m.monitorDeviceData(device, m.monitorStop, m.monitorDone, generation)
 
 		return true, info
+	}
+
+	// BS2/BS3 系列未找到。BS1 插 USB 线时同样走 HID，但报文布局与 BS2 不同
+	// （32 字节、Report ID 0x01、校验和挪到末字节），因此交给 bleManager 内部的
+	// HID 传输处理，BS1 的命令集与状态解析全部原样复用。
+	//
+	// 这一步必须排在 shouldSkipBLEFallback 之前：上一次连的是 BS2 时该函数会
+	// 直接跳过整个 BLE 分支，插着的 BS1 就永远连不上。
+	if success, bs1Info := m.bleManager.ConnectHID(); success {
+		m.isConnected = true
+		// BS1 的 deviceType 仍是 DeviceTypeBLE：它表示"走 BS1 协议栈"，
+		// 具体传输（BLE 还是 USB HID）由 bleManager 内部决定。
+		m.deviceType = types.DeviceTypeBLE
+		m.lastDeviceType = types.DeviceTypeBLE
+		m.productID = 0
+		m.currentFanData.Store(nil)
+		m.resetRealtimeControlStateLocked()
+		m.resetLightStateCacheLocked()
+		m.connectionGen.Add(1)
+		m.logInfo("BS1 USB HID 设备连接成功")
+		return true, bs1Info
+	}
+
+	// 设备插着 USB 却不响应（睡眠唤醒后的典型状态）：它此时已经切到 USB 模式，
+	// 不会广播 BLE——实测设备活着且插着 USB 时扫描 15 秒扫不到任何 BS1 广播。
+	// 再去扫只是白等一个 10 秒的扫描超时，所以直接判定本次失败。
+	if m.bleManager.HIDUnresponsive() {
+		m.logError("BS1 已枚举但不响应，跳过 BLE 兜底扫描（插着 USB 时设备不广播蓝牙）")
+		return false, nil
 	}
 
 	var sinceLastBLEScan time.Duration = -1
@@ -261,7 +523,9 @@ func (m *Manager) connect(preferLastTransport bool) (bool, map[string]string) {
 		sinceLastBLEScan = time.Since(m.lastBLEScanAt)
 	}
 	if shouldSkipBLEFallback(preferLastTransport, m.lastDeviceType, sinceLastBLEScan) {
-		if m.lastDeviceType == types.DeviceTypeHID {
+		if m.lastDeviceType == types.DeviceTypeHID && quietAbsent {
+			m.logDebug("上次连接设备为 HID，等待 Windows 重新枚举 HID 接口，跳过仅用于 BS1 的 BLE 扫描")
+		} else if m.lastDeviceType == types.DeviceTypeHID {
 			m.logInfo("上次连接设备为 HID，等待 Windows 重新枚举 HID 接口，跳过仅用于 BS1 的 BLE 扫描")
 		} else {
 			m.logDebug("本会话尚未连接过设备，BLE 扫描处于冷却期（距上次 %v），跳过本轮扫描", sinceLastBLEScan.Round(time.Second))
@@ -269,8 +533,8 @@ func (m *Manager) connect(preferLastTransport bool) (bool, map[string]string) {
 		return false, nil
 	}
 
-	// HID 连接失败，尝试 BLE 连接 (BS1)
-	m.logInfo("HID 设备未找到，尝试 BLE 扫描 BS1 设备...")
+	// 两种 HID 都没找到，尝试 BLE 连接 (BS1)
+	m.logInfo("未找到可用的 USB HID 设备，尝试 BLE 扫描 BS1 设备...")
 	m.lastBLEScanAt = time.Now()
 	m.mutex.Unlock() // 释放锁，BLE 扫描可能耗时较长
 	success, bleInfo := m.bleManager.Connect()
@@ -288,6 +552,7 @@ func (m *Manager) connect(preferLastTransport bool) (bool, map[string]string) {
 		m.productID = 0
 		m.currentFanData.Store(nil)
 		m.resetRealtimeControlStateLocked()
+		m.resetLightStateCacheLocked()
 		m.connectionGen.Add(1)
 		m.logInfo("BS1 BLE 设备连接成功")
 		return true, bleInfo
@@ -309,16 +574,26 @@ func (m *Manager) DisconnectSilently() {
 
 // DisconnectForRecovery 断开设备以便执行恢复重连。
 //
-// 休眠/唤醒后，hidapi 的 ReadWithTimeout 在极少数机器上可能永远不返回。此时不能
-// 直接 Close 仍在读取的句柄（会导致 cgo use-after-free），但也不能继续把它标记为
-// 已连接，否则后续 Connect 会错误地直接返回成功而不重新打开设备。超时后本方法会
-// 安全地脱离旧句柄，允许恢复流程建立新连接；旧监控协程返回时仍会自行关闭旧句柄。
+// 休眠/唤醒后 HID 句柄可能失效。恢复时不能直接 Close 仍由监控协程拥有的句柄
+// （会导致 cgo use-after-free），但也不能继续把它标记为已连接，否则后续 Connect
+// 会错误地直接返回成功而不重新打开设备。等待超时后本方法会安全地脱离旧句柄，
+// 允许恢复流程建立新连接；旧监控协程返回时仍会自行关闭旧句柄。
 func (m *Manager) DisconnectForRecovery() {
 	m.disconnect(false, true)
 }
 
 func (m *Manager) disconnect(notify, detachOnTimeout bool) {
+	m.disconnectGeneration(notify, detachOnTimeout, 0)
+}
+
+// A recovery queued by an old connection must never close a replacement handle.
+// Zero means an explicit caller, which intentionally targets the current link.
+func (m *Manager) disconnectGeneration(notify, detachOnTimeout bool, generation uint64) {
 	m.mutex.Lock()
+	if generation != 0 && (m.connectionGen.Load() != generation || (!m.realtimeWriteRecoveryScheduled && m.hidWritePoisoned == nil)) {
+		m.mutex.Unlock()
+		return
+	}
 	if !m.isConnected {
 		m.mutex.Unlock()
 		return
@@ -330,6 +605,7 @@ func (m *Manager) disconnect(notify, detachOnTimeout bool) {
 		m.deviceType = ""
 		m.currentFanData.Store(nil)
 		m.resetRealtimeControlStateLocked()
+		m.resetLightStateCacheLocked()
 		onDisconnect := notify && m.onDisconnect != nil
 		m.mutex.Unlock()
 
@@ -358,8 +634,8 @@ func (m *Manager) disconnect(notify, detachOnTimeout bool) {
 			close(stop)
 		}
 
-		// ReadWithTimeout 最多等待 1 秒，正常会很快退出；超时则不强行关闭仍可能在读的
-		// 句柄，避免触发崩溃，交由监控协程稍后自行收尾。
+		// 非阻塞监控通常会在一个轮询周期内退出；等待超时后仍不强行关闭由监控协程
+		// 拥有的句柄，避免触发崩溃，交由监控协程稍后自行收尾。
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
@@ -372,8 +648,8 @@ func (m *Manager) disconnect(notify, detachOnTimeout bool) {
 	}
 
 	// 没有监控协程（异常情况）时，安全关闭并清理。
-	m.closeDeviceLocked(dev)
 	m.mutex.Lock()
+	m.closeDeviceLocked(dev)
 	if m.device == dev {
 		m.device = nil
 		m.isConnected = false
@@ -414,12 +690,66 @@ func (m *Manager) detachStalledHID(dev *hid.Device) {
 	m.logError("HID 监控协程在断开超时后仍未退出，已脱离失效句柄并允许恢复重连")
 }
 
+// resetLightStateCacheLocked 丢弃"设备侧灯光开关值"的缓存。断开连接、以及会重建
+// 固件 LED 状态的维护命令（0x03/0x05/0x06）之后必须调用，否则缓存会让 App 误以为
+// 设备已经处于目标状态而跳过必要的写入。
+func (m *Manager) resetLightStateCacheLocked() {
+	m.hasRGBEnabled = false
+	m.hasGearLight = false
+	m.hasLightConfig = false
+	m.hasLightProgram = false
+	m.hasSmartLightPreset = false
+	m.smartLightBandIndex = -1
+	m.smartLightTemperature = 0
+	m.smartLightPendingPreset = 0
+	m.smartLightPendingSince = time.Time{}
+	m.smartLightLastAttempt = time.Time{}
+}
+
+// resetGearRPMCacheLocked 丢弃挡位转速缓存。断开连接、以及会重建固件挡位转速表的
+// 维护命令之后，缓存都不再可信——此时必须退回用 0x26 下发，宁可多擦一次闪存，
+// 也不能用 0x08 换到一个转速其实对不上的挡位。
+func (m *Manager) resetGearRPMCacheLocked() {
+	m.deviceGearRPM = [gearRPMSlotCount]int{}
+	m.hasDeviceGearRPM = [gearRPMSlotCount]bool{}
+}
+
+// awaitFlashWriteWindowLocked 在下发落盘命令前，把它与上一条落盘命令拉开
+// flashWriteSpacing。调用方必须持有 m.mutex：这里的休眠是有意持锁的，
+// 就是要防止别的控制路径在这个间隔里插进另一条落盘命令。
+//
+// 持锁休眠不会挡住 ACK：读循环是在 responses.deliver 之后才去取锁的，
+// 取不到只会丢掉一帧 0xEF 状态通知，不影响命令应答。
+func (m *Manager) awaitFlashWriteWindowLocked() {
+	if m.lastFlashWriteAt.IsZero() {
+		return
+	}
+	elapsed := time.Since(m.lastFlashWriteAt)
+	wait := flashWriteSpacing - elapsed
+	if wait <= 0 {
+		return
+	}
+	m.logDebug("距上次固件闪存写入仅 %v，等待 %v 后再下发下一条落盘命令",
+		elapsed.Round(time.Millisecond), wait.Round(time.Millisecond))
+	time.Sleep(wait)
+}
+
+// noteFlashWriteLocked 记录一次已下发的落盘命令。
+//
+// 0x43 的落盘是固件回完 ACK 之后再由 TMOS 事件 0x20 异步做的，这里统一按
+// "命令返回时"记时；flashWriteSpacing 的余量覆盖了那点延迟。
+func (m *Manager) noteFlashWriteLocked() {
+	m.lastFlashWriteAt = time.Now()
+}
+
 func (m *Manager) resetRealtimeControlStateLocked() {
+	m.realtimeWakeGen++
 	m.lastCommandedRPM = 0
 	m.hasCommandedRPM = false
 	m.realtimeMode = false
 	m.consecutiveRealtimeWriteErrors = 0
 	m.realtimeWriteRecoveryScheduled = false
+	m.lastRealtimeWriteErrorAt = time.Time{}
 }
 
 // closeDeviceLocked 在持有锁的情况下安全关闭 HID 句柄。
@@ -433,6 +763,8 @@ func (m *Manager) closeDeviceLocked(dev *hid.Device) {
 		}
 	}()
 	dev.Close()
+	runtime.KeepAlive(m.pendingHIDWrites[dev])
+	delete(m.pendingHIDWrites, dev)
 }
 
 // IsConnected 检查设备是否已连接
@@ -440,6 +772,12 @@ func (m *Manager) IsConnected() bool {
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
 	return m.isConnected
+}
+
+// HIDUnresponsive 报告最近一次连接失败是否因为 BS1 的 USB HID 设备
+// "还在系统里但不再通信"。这种状态只能靠拔插 USB 线或重启系统恢复。
+func (m *Manager) HIDUnresponsive() bool {
+	return m.bleManager.HIDUnresponsive()
 }
 
 // ConnectionGeneration returns a monotonically increasing identifier for each
@@ -487,12 +825,60 @@ func (m *Manager) GetCurrentFanData() *types.FanData {
 	return m.currentFanData.Load()
 }
 
+// SetIdlePolling 切换 HID 读循环的空闲轮询模式。
+// 由核心在"没有前台 GUI 且 RTSS 叠加层不需要亚秒级转速"时开启。智能控温每个采样
+// 周期（≥1 秒）才读一次缓存的转速，命令 ACK 则由事务标记即时唤醒读循环，都不依赖常规轮询。
+func (m *Manager) SetIdlePolling(idle bool) {
+	m.idlePolling.Store(idle)
+}
+
+// readPollInterval 返回当前的空转休眠间隔。
+func (m *Manager) readPollInterval() time.Duration {
+	if m.activeTransactions.Load() > 0 {
+		return hidBusyReadPollInterval
+	}
+	// 本次连接还没读到过状态帧时保持常规轮询：连接就绪判定在等首个状态帧，
+	// 放慢会让它错过宽限期、改走整套设置查询，重连也随之变慢。
+	if m.idlePolling.Load() && m.currentFanData.Load() != nil {
+		return hidIdleReadPollInterval
+	}
+	return hidReadPollInterval
+}
+
+// beginTransaction 标记一段"连发多条命令并逐条等 ACK"的事务开始，并立刻唤醒
+// 读循环。返回的函数必须在事务结束时调用。
+func (m *Manager) beginTransaction() func() {
+	m.activeTransactions.Add(1)
+	select {
+	case m.txWake <- struct{}{}:
+	default:
+	}
+	return func() { m.activeTransactions.Add(-1) }
+}
+
+// waitPollInterval 在读到空数据后休眠一个轮询间隔。返回 false 表示收到停止信号。
+// 用 select 而非 time.Sleep：休眠期间也必须能立即响应断开，否则空闲模式下
+// 拉长的间隔会让断连/重连流程多等半秒。
+func (m *Manager) waitPollInterval(stop <-chan struct{}) bool {
+	timer := time.NewTimer(m.readPollInterval())
+	defer timer.Stop()
+	select {
+	case <-stop:
+		return false
+	case <-m.txWake:
+		// 事务刚开始：立即结束本次休眠，后续休眠会自动改用事务间隔。
+		return true
+	case <-timer.C:
+		return true
+	}
+}
+
 // monitorDeviceData 监控设备数据
 //
 // 该协程是 HID 句柄的唯一拥有者：无论因停止信号还是读错误退出，都由它负责关闭句柄
 // （见 finalizeMonitor），从而避免“读操作进行中被其他协程 Close”导致的 cgo 崩溃
 // （典型触发场景：睡眠唤醒后句柄失效，读卡住时执行断开）。
-func (m *Manager) monitorDeviceData(device *hid.Device, stop <-chan struct{}, done chan struct{}) {
+func (m *Manager) monitorDeviceData(device *hid.Device, stop <-chan struct{}, done chan struct{}, generation uint64) {
 	// 退出时统一收尾：关闭句柄、清理状态、按需触发断连回调。
 	defer m.finalizeMonitor(device, done)
 
@@ -507,9 +893,11 @@ func (m *Manager) monitorDeviceData(device *hid.Device, stop <-chan struct{}, do
 		return
 	}
 
-	// 设置非阻塞模式
+	// SetNonblock 只影响 Read；失败时不能退回 ReadWithTimeout，因为失效的 Windows
+	// HID 句柄可能让原生超时读取永久不返回，进而阻塞断联回调与自动重连。
 	if err := device.SetNonblock(true); err != nil {
 		m.logError("设置非阻塞模式失败: %v", err)
+		return
 	}
 
 	buffer := make([]byte, 64)
@@ -524,18 +912,28 @@ func (m *Manager) monitorDeviceData(device *hid.Device, stop <-chan struct{}, do
 		default:
 		}
 
-		// 空闲时设备不会持续上报。使用 1 秒超时可将 HID 空读唤醒频率减半，
-		// 同时仍能在约 1 秒内响应停止/重连请求。
-		n, err := device.ReadWithTimeout(buffer, hidReadTimeout)
+		// Read 受上面的非阻塞设置控制，不会把协程永久困在失效的原生句柄中。
+		// 空闲时短暂休眠，避免无数据轮询占用 CPU，且能快速响应停止/重连请求。
+		n, err := device.Read(buffer)
 		if err != nil {
+			if isInterruptedHIDRead(err) {
+				// A signal interrupted poll/read; the HID connection is still valid.
+				continue
+			}
 			if err == hid.ErrTimeout {
 				consecutiveErrors = 0
+				if !m.waitPollInterval(stop) {
+					return
+				}
 				continue
 			}
 
 			consecutiveErrors++
 			if consecutiveErrors == 1 || consecutiveErrors%5 == 0 {
 				m.logError("读取设备数据失败 (%d/%d): %v", consecutiveErrors, maxConsecutiveReadErrors, err)
+				if consecutiveErrors == 1 {
+					m.logLinkHealth("首次底层读取错误")
+				}
 			}
 
 			if consecutiveErrors >= maxConsecutiveReadErrors {
@@ -552,39 +950,61 @@ func (m *Manager) monitorDeviceData(device *hid.Device, stop <-chan struct{}, do
 		}
 
 		consecutiveErrors = 0
+		if n == 0 {
+			if !m.waitPollInterval(stop) {
+				return
+			}
+			continue
+		}
 
-		if n > 0 {
-			m.recordDebugFrame("rx", types.DeviceTypeHID, buffer[:n])
-			fanData := m.parseFanData(buffer, n)
-			if fanData != nil {
-				// A monitor from a detached pre-suspend handle can unblock after a
-				// replacement connection has been established. Do not let that old
-				// handle overwrite the fresh connection's status cache.
-				m.mutex.RLock()
-				active := m.isConnected && m.device == device
-				m.mutex.RUnlock()
-				if !active {
-					return
-				}
+		raw := buffer[:n]
+		if m.connectionGen.Load() != generation {
+			return
+		}
+		m.linkHealth.record(generation, false, raw, time.Now())
+		m.recordDebugFrame("rx", types.DeviceTypeHID, raw)
+		if frame, ok := deviceproto.ParseFrame(raw); ok && frame.ChecksumOK {
+			m.responses.deliver(frame)
+		}
+		fanData := m.parseFanData(buffer, n)
+		if fanData != nil {
+			// A monitor from a detached pre-suspend handle can unblock after a
+			// replacement connection has been established. Do not let that old
+			// handle overwrite the fresh connection's status cache.
+			//
+			// Several firmware setters publish 0xEF before their command ACK. The
+			// sender holds m.mutex while waiting for that ACK, so blocking here
+			// would prevent the monitor from reading the very next HID report and
+			// deadlock the transaction. Dropping this intermediate notification is
+			// safe: the ACK remains authoritative and normal periodic status reports
+			// refresh the cache immediately afterward.
+			if !m.mutex.TryRLock() {
+				continue
+			}
+			active := m.isConnected && m.device == device
+			m.mutex.RUnlock()
+			if !active {
+				return
+			}
 
-				if fanData.CurrentMode&0x01 == 0 {
-					// A physical gear change or a reconnect places the device back in
-					// gear mode. The next software target must send a fresh realtime
-					// mode-entry command rather than assuming the old session remains.
-					m.mutex.Lock()
+			if fanData.CurrentMode&0x01 == 0 {
+				// A physical gear change or a reconnect places the device back in
+				// gear mode. The next software target must send a fresh realtime
+				// mode-entry command rather than assuming the old session remains.
+				if m.mutex.TryLock() {
 					if m.device == device {
 						m.realtimeMode = false
 						m.hasCommandedRPM = false
 					}
 					m.mutex.Unlock()
 				}
+			}
 
-				// 无锁原子写
-				m.currentFanData.Store(fanData)
+			// 无锁原子写
+			m.currentFanData.Store(fanData)
 
-				if m.onFanDataUpdate != nil {
-					m.onFanDataUpdate(fanData)
-				}
+			if m.onFanDataUpdate != nil {
+				m.onFanDataUpdate(fanData)
 			}
 		}
 	}
@@ -611,6 +1031,9 @@ func (m *Manager) finalizeMonitor(device *hid.Device, done chan struct{}) {
 	wasConnected := m.isConnected
 	explicit := m.explicitDisconnect
 	notifyOnExplicit := m.disconnectNotify
+	if !explicit {
+		m.logLinkHealth("读循环异常退出，关闭 HID 句柄")
+	}
 
 	m.closeDeviceLocked(device)
 	m.device = nil
@@ -623,6 +1046,8 @@ func (m *Manager) finalizeMonitor(device *hid.Device, done chan struct{}) {
 	m.explicitDisconnect = false
 	m.disconnectNotify = false
 	m.resetRealtimeControlStateLocked()
+	m.resetLightStateCacheLocked()
+	m.resetGearRPMCacheLocked()
 	m.mutex.Unlock()
 
 	// 触发回调：显式断开按调用方意图，意外断开（读错误）则始终通知。
@@ -639,42 +1064,31 @@ func (m *Manager) finalizeMonitor(device *hid.Device, done chan struct{}) {
 
 // parseFanData 解析风扇数据
 func (m *Manager) parseFanData(data []byte, length int) *types.FanData {
-	if length < 11 {
+	if length <= 0 || length > len(data) {
 		return nil
 	}
-
-	// 检查同步头
-	magic := binary.BigEndian.Uint16(data[1:3])
-	if magic != 0x5AA5 {
+	frame, ok := deviceproto.ParseFrame(data[:length])
+	if !ok || !frame.ChecksumOK || frame.Command != deviceproto.CmdStatusNotify || len(frame.Payload) < 7 {
 		return nil
 	}
-
-	if data[3] != 0xEF {
-		return nil
-	}
-
+	payload := frame.Payload
 	fanData := &types.FanData{
-		ReportID:     data[0],
-		MagicSync:    magic,
-		Command:      data[3],
-		Status:       data[4],
-		GearSettings: data[5],
-		CurrentMode:  data[6],
-		Reserved1:    data[7],
-	}
-
-	// 解析转速 (小端序)
-	if length >= 10 {
-		fanData.CurrentRPM = binary.LittleEndian.Uint16(data[8:10])
-	}
-	if length >= 12 {
-		fanData.TargetRPM = binary.LittleEndian.Uint16(data[10:12])
+		ReportID:     frame.ReportID,
+		MagicSync:    0x5AA5,
+		Command:      frame.Command,
+		FrameLength:  frame.Length,
+		GearSettings: payload[0],
+		CurrentMode:  payload[1],
+		Reserved1:    payload[2],
+		CurrentRPM:   binary.LittleEndian.Uint16(payload[3:5]),
+		TargetRPM:    binary.LittleEndian.Uint16(payload[5:7]),
 	}
 
 	// 解析挡位设置
 	maxGear, setGear := m.parseGearSettings(fanData.GearSettings)
 	fanData.MaxGear = maxGear
 	fanData.SetGear = setGear
+	fanData.SelectedGear = deviceproto.DecodeSelectedGear(fanData.GearSettings)
 
 	fanData.WorkMode = m.parseWorkMode(fanData.CurrentMode)
 
@@ -742,15 +1156,19 @@ func (m *Manager) SetFanSpeed(rpm int) bool {
 		return false
 	}
 
-	if rpm < 0 || rpm > 4000 {
+	if rpm < 0 || rpm > 5000 {
 		return false
 	}
 
 	return m.setRealtimeFanSpeedLocked(rpm, "风扇转速")
 }
 
-// SetCustomFanSpeed 设置自定义风扇转速（无限制）
+// SetCustomFanSpeed 设置自定义风扇转速。协议字段是 uint16，App 开放 0..5000 RPM。
 func (m *Manager) SetCustomFanSpeed(rpm int) bool {
+	if rpm < 0 || rpm > 5000 {
+		m.logError("自定义转速超出有效范围: %d RPM", rpm)
+		return false
+	}
 	if m.IsBS1() {
 		if err := m.bleManager.SetFanSpeed(rpm); err != nil {
 			m.logError("BS1 设置自定义转速失败: %v", err)
@@ -766,8 +1184,6 @@ func (m *Manager) SetCustomFanSpeed(rpm int) bool {
 		return false
 	}
 
-	m.logWarn("警告：设置自定义转速 %d RPM（无上下限限制）", rpm)
-
 	return m.setRealtimeFanSpeedLocked(rpm, "自定义风扇转速")
 }
 
@@ -776,23 +1192,47 @@ func (m *Manager) SetCustomFanSpeed(rpm int) bool {
 // every temperature tick can interrupt the active control session and has been
 // observed to make some HID stacks unstable while the app is in the background.
 func (m *Manager) setRealtimeFanSpeedLocked(rpm int, name string) bool {
-	if rpm == 0 && m.hasCommandedRPM && m.lastCommandedRPM == 0 && !m.realtimeMode {
+	if m.hasCommandedRPM && m.lastCommandedRPM == rpm && m.realtimeMode {
+		return true
+	}
+	wakingFromZero := m.hasCommandedRPM && m.lastCommandedRPM == 0 && rpm > 0
+	// freshStart：连接/重置后的第一条转速命令。休眠关输出会把风扇停成 0，断连又清掉
+	// hasCommandedRPM，于是唤醒重连后的首条正转目标不会命中 wakingFromZero；此时风扇
+	// 可能仍停转，需要兜底校验在带不起来时走可靠起转。
+	freshStart := !m.hasCommandedRPM
+
+	// 0→有转速的唤醒直接走挡位起转路径（0x08 固定挡位），复用固件连接自启动所用的
+	// 同一条可靠电机起转逻辑：先退出实时并选一次固定挡位，把停死的转子实实在在带起来，
+	// 再回到实时并落到精确目标。只补发一次实时脉冲常常带不动已经停死的转子——这正是
+	// 过去偶发“唤不醒、要重新上电”的根因，所以把挡位起转从 3 秒后的兜底提前到每次
+	// 唤醒都先做，确保唤醒必定成功。
+	if wakingFromZero {
+		if err := m.recoverRealtimeWakeLocked(rpm); err != nil {
+			m.realtimeMode = false
+			m.noteRealtimeWriteResultLocked(false)
+			m.logError("唤醒风扇起转失败: %v", err)
+			return false
+		}
+		m.lastCommandedRPM = rpm
+		m.hasCommandedRPM = true
+		m.realtimeWakeGen++
+		wakeGeneration := m.realtimeWakeGen
+		m.noteRealtimeWriteResultLocked(true)
+		m.logInfo("已通过挡位起转路径唤醒风扇，目标 %d RPM", rpm)
+		// 仍挂一次转速校验兜底：个体差异导致仍未起转时，3 秒后再触发一轮软唤醒。
+		m.scheduleRealtimeWakeVerificationLocked(rpm, wakeGeneration)
 		return true
 	}
 
 	if !m.realtimeMode {
-		if err := m.writeHIDFrameLocked(deviceproto.CmdEnterRealtimeRPM, nil, hidControlReportLen); err != nil {
+		if err := m.sendHIDAckLocked(deviceproto.CmdEnterRealtimeRPM, nil, 1, 3); err != nil {
 			m.noteRealtimeWriteResultLocked(false)
 			m.logError("进入实时转速模式失败: %v", err)
 			return false
 		}
-		time.Sleep(50 * time.Millisecond)
 		m.realtimeMode = true
 	}
-
-	speedBytes := make([]byte, 2)
-	binary.LittleEndian.PutUint16(speedBytes, uint16(rpm))
-	if err := m.writeHIDFrameLocked(deviceproto.CmdSetRealtimeRPM, speedBytes, hidControlReportLen); err != nil {
+	if err := m.sendRealtimeTargetLocked(rpm); err != nil {
 		// The target write leaves the hardware state unknown. Force a full mode
 		// handshake for the next retry instead of assuming the first command stuck.
 		m.realtimeMode = false
@@ -801,57 +1241,182 @@ func (m *Manager) setRealtimeFanSpeedLocked(rpm int, name string) bool {
 		return false
 	}
 
-	if rpm == 0 {
-		time.Sleep(50 * time.Millisecond)
-		if err := m.writeHIDFrameLocked(deviceproto.CmdExitRealtimeRPM, nil, hidControlReportLen); err != nil {
-			m.realtimeMode = false
-			m.noteRealtimeWriteResultLocked(false)
-			m.logError("退出实时转速模式失败: %v", err)
-			return false
-		}
-		m.realtimeMode = false
-	}
-
 	m.lastCommandedRPM = rpm
 	m.hasCommandedRPM = true
+	m.realtimeWakeGen++
+	wakeGeneration := m.realtimeWakeGen
 	m.noteRealtimeWriteResultLocked(true)
 	if rpm == 0 {
-		m.logDebug("已关闭风扇（RPM=0 + 退出实时模式）")
+		// Do not send 0x24 here. Leaving realtime mode after a zero target was the
+		// sequence associated with occasional non-recoverable wake failures.
+		m.logDebug("已设置真正的 0 RPM，并保持实时控制会话以便后续唤醒")
 	} else {
 		m.logDebug("已设置%s: %d RPM", name, rpm)
+		if freshStart {
+			// 连接后首条正转目标：风扇可能因休眠关输出等原因仍停转。挂一次转速校验兜底，
+			// 3 秒后若仍为 0 再走可靠起转。只在首条命令挂，避免控温环每个 tick 都起协程。
+			m.scheduleRealtimeWakeVerificationLocked(rpm, wakeGeneration)
+		}
 	}
 	return true
+}
+
+func (m *Manager) sendRealtimeTargetLocked(rpm int) error {
+	payload := []byte{byte(rpm), byte(rpm >> 8)}
+	return m.sendHIDAckLocked(deviceproto.CmdSetRealtimeRPM, payload, 1)
+}
+
+// scheduleRealtimeWakeVerificationLocked checks the actual tachometer after a
+// zero-to-positive transition. The fallback deliberately uses only mode/gear
+// commands; it never invokes 0x06, so user presets and lighting stay intact.
+func (m *Manager) scheduleRealtimeWakeVerificationLocked(targetRPM int, generation uint64) {
+	go func() {
+		time.Sleep(realtimeWakeVerifyDelay)
+
+		m.mutex.Lock()
+		defer m.mutex.Unlock()
+		if !m.isConnected || m.device == nil || !m.realtimeMode ||
+			m.realtimeWakeGen != generation || m.lastCommandedRPM != targetRPM {
+			return
+		}
+		fanData := m.currentFanData.Load()
+		if fanData == nil || fanData.CurrentRPM > 0 {
+			return
+		}
+
+		m.logWarn("目标 %d RPM 但风扇仍为 0 RPM，执行无损软唤醒", targetRPM)
+		if err := m.recoverRealtimeWakeLocked(targetRPM); err != nil {
+			m.noteRealtimeWriteResultLocked(false)
+			m.logError("风扇软唤醒失败: %v", err)
+			return
+		}
+		m.noteRealtimeWriteResultLocked(true)
+		m.logInfo("风扇软唤醒序列已完成，目标 %d RPM", targetRPM)
+	}()
+}
+
+func (m *Manager) recoverRealtimeWakeLocked(targetRPM int) error {
+	// 这段序列要连发四条命令并逐条等 ACK，中间还有两次电机起转延时。整段都持有
+	// 设备写锁，按空闲轮询间隔取 ACK 会把锁多占好几秒，控温环期间完全写不进转速。
+	defer m.beginTransaction()()
+
+	if err := m.sendHIDAckLocked(deviceproto.CmdExitRealtimeRPM, nil, 1, 2); err != nil {
+		return fmt.Errorf("退出实时模式: %w", err)
+	}
+	m.realtimeMode = false
+
+	// Re-selecting the currently active fixed gear asks the firmware to run its
+	// normal motor start path without changing the user's gear RPM table or their
+	// preferred gear. We immediately return to realtime mode and exact target.
+	wakeGear := fixedGearForWake(m.currentFanData.Load())
+	if err := m.sendHIDAckLocked(deviceproto.CmdSetFixedGear, []byte{wakeGear}, 1); err != nil {
+		return fmt.Errorf("触发固定挡位启动: %w", err)
+	}
+	time.Sleep(realtimeWakeKickDuration)
+	if err := m.sendHIDAckLocked(deviceproto.CmdEnterRealtimeRPM, nil, 1, 3); err != nil {
+		return fmt.Errorf("重新进入实时模式: %w", err)
+	}
+	m.realtimeMode = true
+
+	kickRPM := max(targetRPM, realtimeWakeKickRPM)
+	if err := m.sendRealtimeTargetLocked(kickRPM); err != nil {
+		return fmt.Errorf("发送恢复启动脉冲: %w", err)
+	}
+	if kickRPM != targetRPM {
+		time.Sleep(realtimeWakeKickDuration)
+		if err := m.sendRealtimeTargetLocked(targetRPM); err != nil {
+			return fmt.Errorf("恢复曲线目标: %w", err)
+		}
+	}
+	return nil
+}
+
+func fixedGearForWake(data *types.FanData) byte {
+	if data == nil {
+		return 1
+	}
+	// 优先用解析层归一化好的挡位：BS1 走 USB HID 时 0xEF 首字节是 ASCII 挡位码
+	// （0x30/0x32/0x34），低 4 位按位域解会得到 0x0，唤醒时会被错当成静音挡。
+	if data.SelectedGear >= 1 && data.SelectedGear <= 4 {
+		return byte(data.SelectedGear)
+	}
+	// 兼容只有原始字节的调用方（例如测试直接构造 FanData）。
+	switch data.GearSettings & 0x0f {
+	case 0x08:
+		return 1
+	case 0x0a:
+		return 2
+	case 0x0c:
+		return 3
+	case 0x0e:
+		return 4
+	default:
+		return 1
+	}
 }
 
 func (m *Manager) noteRealtimeWriteResultLocked(success bool) {
 	if success {
 		m.consecutiveRealtimeWriteErrors = 0
 		m.realtimeWriteRecoveryScheduled = false
+		m.lastRealtimeWriteErrorAt = time.Time{}
 		return
 	}
+
+	// 距上次失败已久说明中间那段时间设备是好的（只是没有需要下发的新转速），
+	// 这次失败应当重新起算，而不是接着一个陈旧的计数继续攒。
+	now := time.Now()
+	if realtimeWriteErrorsExpired(m.lastRealtimeWriteErrorAt, now) {
+		m.logDebug("距上次实时转速写入失败已超过 %v，重新起算连续失败计数", realtimeWriteErrorDecay)
+		m.consecutiveRealtimeWriteErrors = 0
+		m.realtimeWriteRecoveryScheduled = false
+	}
+	m.lastRealtimeWriteErrorAt = now
 
 	m.consecutiveRealtimeWriteErrors++
 	if m.consecutiveRealtimeWriteErrors < maxConsecutiveRealtimeWriteErrors || m.realtimeWriteRecoveryScheduled {
 		return
 	}
 	m.realtimeWriteRecoveryScheduled = true
-	m.logError("实时转速连续写入失败 %d 次，主动断开并重连设备", m.consecutiveRealtimeWriteErrors)
+	generation := m.connectionGen.Load()
+	m.logWarn("实时转速连续写入失败 %d 次，先查询链路状态再决定是否重连", m.consecutiveRealtimeWriteErrors)
+	m.logLinkHealth("转速控制连续失败")
 
 	go func() {
 		m.mutex.Lock()
 		shouldRecover := m.realtimeWriteRecoveryScheduled &&
-			m.consecutiveRealtimeWriteErrors >= maxConsecutiveRealtimeWriteErrors
-		m.mutex.Unlock()
-		if shouldRecover {
-			m.Disconnect()
+			m.consecutiveRealtimeWriteErrors >= maxConsecutiveRealtimeWriteErrors &&
+			m.connectionGen.Load() == generation && m.isConnected && m.device != nil
+		if !shouldRecover {
+			m.mutex.Unlock()
+			return
 		}
+		// 0x25 is read-only. A missing/rejected control ACK does not prove a
+		// Bluetooth disconnection; confirm with a separate command first.
+		frame, err := m.sendHIDCommandAndWaitLocked(deviceproto.CmdQueryWorkMode, nil, hidControlReportLen, deviceResponseTimeout)
+		probeOK := err == nil && len(frame.Payload) > 0
+		if !realtimeRecoveryNeedsDisconnect(probeOK, m.linkHealth.alive(time.Now())) {
+			m.noteRealtimeWriteResultLocked(true)
+			m.realtimeMode = false
+			m.hasCommandedRPM = false
+			m.logWarn("转速控制失败但设备仍在应答/上报，保留蓝牙连接，下次重新同步实时模式（状态查询成功=%t）", probeOK)
+			m.mutex.Unlock()
+			return
+		}
+		m.logLinkHealth("查询无应答且无近期有效上报，执行主动恢复")
+		m.mutex.Unlock()
+		m.disconnectGeneration(true, false, generation)
 	}()
+}
+
+func realtimeRecoveryNeedsDisconnect(probeOK, recentResponse bool) bool {
+	return !probeOK && !recentResponse
 }
 
 // EnterAutoMode 进入自动模式
 func (m *Manager) EnterAutoMode() error {
 	if m.IsBS1() {
-		return m.bleManager.WriteCommand(types.BS1CmdEnterDynamic)
+		return m.bleManager.EnterRealtimeMode()
 	}
 
 	m.mutex.Lock()
@@ -862,7 +1427,7 @@ func (m *Manager) EnterAutoMode() error {
 	}
 
 	// 发送进入实时转速模式的命令
-	if err := m.writeHIDFrameLocked(deviceproto.CmdEnterRealtimeRPM, nil, hidControlReportLen); err != nil {
+	if err := m.sendHIDAckLocked(deviceproto.CmdEnterRealtimeRPM, nil, 1, 3); err != nil {
 		return fmt.Errorf("进入自动模式失败: %v", err)
 	}
 	m.realtimeMode = true
@@ -922,12 +1487,26 @@ func (m *Manager) SetManualGear(gear, level string) bool {
 		return false
 	}
 
-	// 发送命令，确保第一个字节是ReportID
-	cmdWithReportID := append([]byte{0x02}, selectedCommand.Command...)
-
-	m.recordDebugFrame("tx", types.DeviceTypeHID, cmdWithReportID)
-	_, err := m.device.Write(cmdWithReportID)
-	if err != nil {
+	frame, ok := deviceproto.ParseFrame(selectedCommand.Command)
+	if !ok {
+		m.logError("挡位 %s %s 的预设命令无效", gear, level)
+		return false
+	}
+	// 固件的 0x08 分支不校验 payload：任何字节都会被直接写进当前挡位字段。
+	// 预设表出错时不能把非法挡位号送进设备。
+	if frame.Command == deviceproto.CmdSetFixedGear {
+		if len(frame.Payload) != 1 || frame.Payload[0] < 1 || frame.Payload[0] > 4 {
+			m.logError("挡位 %s %s 的预设命令携带了非法挡位号: %v", gear, level, frame.Payload)
+			return false
+		}
+		if tier, known := m.controllerTierLocked(); known {
+			if maxGear := MaxGearForFixedGearCommand(tier); int(frame.Payload[0]) > maxGear {
+				m.logError("控制器能力档位 %d 最高只能选到挡位 %d，设备会忽略挡位 %d 但仍回 ACK", tier, maxGear, frame.Payload[0])
+				return false
+			}
+		}
+	}
+	if err := m.sendHIDAckLocked(frame.Command, frame.Payload, 1); err != nil {
 		m.logError("设置挡位 %s %s 失败: %v", gear, level, err)
 		return false
 	}
@@ -952,6 +1531,12 @@ func (m *Manager) SetManualGearRPM(gear, level string, rpm int) bool {
 		m.logError("未知挡位 %s", gear)
 		return false
 	}
+	// 固件的挡位槽只有四个（0x26 的挡位索引 0..3），挡位转速缓存也按这个长度开。
+	// 越界的索引既会写坏缓存数组，也会被固件当成非法参数拒掉。
+	if idx < 0 || idx >= gearRPMSlotCount {
+		m.logError("挡位 %s 的索引 %d 超出固件挡位槽范围 0..%d", gear, idx, gearRPMSlotCount-1)
+		return false
+	}
 
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
@@ -959,19 +1544,122 @@ func (m *Manager) SetManualGearRPM(gear, level string, rpm int) bool {
 	if !m.isConnected || m.device == nil {
 		return false
 	}
+	if rpm < types.ManualGearMinRPM || rpm > types.ManualGearMaxRPM {
+		m.logError("手动挡位转速超出有效范围: %d RPM", rpm)
+		return false
+	}
+	// 0x26 会照常回 ACK=1 并写入转速，但在能力档位不允许时静默跳过换挡。
+	// 提前拦住能给出确切原因，而不是等 0xEF 确认超时后报一句"无法确认已切换"。
+	if tier, known := m.controllerTierLocked(); known {
+		if maxGear := MaxGearForGearRPMCommand(tier); idx+1 > maxGear {
+			m.logError("控制器能力档位 %d 最高只能选到挡位 %d，设备会写入 %s 的转速但不会切换过去", tier, maxGear, gear)
+			return false
+		}
+	}
+	defer m.beginTransaction()()
 
-	cmd := types.BuildGearRPMCommand(idx, rpm)
-	cmdWithReportID := append([]byte{0x02}, cmd...)
+	// 0x26 会擦写一整页数据闪存，而且固件不比较新旧值（0x0C/0x0D 会比较，
+	// 0x26/0x46/0x48 都漏了）。设备侧转速已经一致时改用只换挡、不落盘的 0x08：
+	// 0x08 放行的挡位集合在每个能力档位上都是 0x26 的超集（档位 1 时 0x08 允许
+	// 1..3、0x26 只允许 1..2），上面那道门控已经按 0x26 的规则挡过一次了。
+	command := deviceproto.CmdSetGearRPM
+	payload := []byte{byte(idx), byte(rpm), byte(rpm >> 8)}
+	writesFlash := true
+	if m.hasDeviceGearRPM[idx] && m.deviceGearRPM[idx] == rpm {
+		command = deviceproto.CmdSetFixedGear
+		payload = []byte{byte(idx + 1)}
+		writesFlash = false
+		m.logDebug("挡位 %s 的设备侧转速已是 %d RPM，改用 0x08 换挡，跳过一次固件闪存写入", gear, rpm)
+	}
+	if writesFlash {
+		m.awaitFlashWriteWindowLocked()
+	}
 
-	m.recordDebugFrame("tx", types.DeviceTypeHID, cmdWithReportID)
-	if _, err := m.device.Write(cmdWithReportID); err != nil {
+	// 两条命令都会照常回 ACK=1，却可能因为能力档位而静默不换挡。Register for 0xEF
+	// before the write because the firmware publishes status before its command ACK.
+	statusWaiter := m.responses.register(deviceproto.CmdStatusNotify)
+	ack, err := m.sendHIDCommandAndWaitLocked(command, payload, hidControlReportLen, deviceResponseTimeout)
+	if writesFlash {
+		m.noteFlashWriteLocked()
+	}
+	if err == nil {
+		err = validateACK(ack, 1)
+	}
+	if err != nil {
+		m.responses.cancel(statusWaiter)
+		if writesFlash {
+			// 写入结果未知，缓存不再可信。
+			m.hasDeviceGearRPM[idx] = false
+		}
 		m.logError("设置挡位 %s %s (%d RPM) 失败: %v", gear, level, rpm, err)
+		return false
+	}
+	if writesFlash {
+		m.deviceGearRPM[idx] = rpm
+		m.hasDeviceGearRPM[idx] = true
+	}
+	if actualGear, err := m.waitForSelectedGearLocked(statusWaiter, idx+1, gearSelectionVerifyTimeout); err != nil {
+		if actualGear > 0 {
+			m.logError("挡位 %s 的 RPM 已写入，但设备实际仍在挡位 %d: %v", gear, actualGear, err)
+		} else {
+			m.logError("挡位 %s 的 RPM 已写入，但无法确认设备已切换: %v", gear, err)
+		}
 		return false
 	}
 
 	m.logInfo("设置挡位成功: %s %s (自定义转速: %d RPM)", gear, level, rpm)
 	m.resetRealtimeControlStateLocked()
 	return true
+}
+
+func statusSelectedGear(frame deviceproto.Frame) (gear int, manual bool, ok bool) {
+	if frame.Command != deviceproto.CmdStatusNotify || !frame.ChecksumOK || len(frame.Payload) < 2 {
+		return 0, false, false
+	}
+	return deviceproto.DecodeSelectedGear(frame.Payload[0]), frame.Payload[1]&0x01 == 0, true
+}
+
+func (m *Manager) waitForSelectedGearLocked(first *responseWaiter, expectedGear int, timeout time.Duration) (int, error) {
+	deadline := time.Now().Add(timeout)
+	waiter := first
+	lastGear := 0
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return lastGear, fmt.Errorf("等待挡位 %d 状态确认超时", expectedGear)
+		}
+		frame, err := waitForResponse(m.responses, waiter, remaining)
+		if err != nil {
+			return lastGear, err
+		}
+		gear, manual, ok := statusSelectedGear(frame)
+		if ok {
+			lastGear = gear
+			if manual && gear == expectedGear {
+				return gear, nil
+			}
+		}
+		// A periodic frame may have raced just before the command. Keep waiting
+		// until the firmware confirms the requested manual gear or the deadline.
+		waiter = m.responses.register(deviceproto.CmdStatusNotify)
+	}
+}
+
+// NoteGearRPMTableFromDevice 用 0x27 读回的挡位转速表播种缓存。
+//
+// 播种之后，重连重放在设备侧转速本来就一致时可以用 0x08 换挡，
+// 省掉一次固件数据闪存擦写——这是重连路径上仅剩的一次无条件擦写。
+func (m *Manager) NoteGearRPMTableFromDevice(table []types.DeviceGearRPM) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	for _, item := range table {
+		idx := item.Gear - 1
+		if idx < 0 || idx >= gearRPMSlotCount || item.RPM <= 0 {
+			continue
+		}
+		m.deviceGearRPM[idx] = item.RPM
+		m.hasDeviceGearRPM[idx] = true
+	}
 }
 
 // SetGearLight 设置挡位灯
@@ -988,15 +1676,28 @@ func (m *Manager) SetGearLight(enabled bool) bool {
 		return false
 	}
 
+	// 0x48 每次都会擦写一页数据闪存，且固件不比较新旧值。已知设备侧就是这个值时
+	// 直接跳过，避免重连重放白白消耗一次闪存擦写。
+	if m.hasGearLight && m.gearLightEnabled == enabled {
+		m.logDebug("挡位灯已是 %t，跳过一次固件闪存写入", enabled)
+		return true
+	}
+
 	payload := byte(0x00)
 	if enabled {
 		payload = 0x01
 	}
-	if err := m.writeHIDFrameLocked(deviceproto.CmdGearLight, []byte{payload}, hidControlReportLen); err != nil {
+	m.awaitFlashWriteWindowLocked()
+	err := m.sendHIDAckLocked(deviceproto.CmdGearLight, []byte{payload}, 1)
+	m.noteFlashWriteLocked()
+	if err != nil {
+		m.hasGearLight = false
 		m.logError("设置挡位灯失败: %v", err)
 		return false
 	}
 
+	m.gearLightEnabled = enabled
+	m.hasGearLight = true
 	return true
 }
 
@@ -1024,7 +1725,12 @@ func (m *Manager) SetPowerOnStart(enabled bool) bool {
 		payload = 0x02
 	}
 
-	if err := m.writeHIDFrameLocked(deviceproto.CmdSetPowerOnStart, []byte{payload}, hidControlReportLen); err != nil {
+	// 固件的 0x0C 分支会先比较新旧值，值没变就不落盘；但值真变了仍是一次整页擦写，
+	// 所以照样纳入落盘限频。
+	m.awaitFlashWriteWindowLocked()
+	err := m.sendHIDAckLocked(deviceproto.CmdSetPowerOnStart, []byte{payload}, 1)
+	m.noteFlashWriteLocked()
+	if err != nil {
 		m.logError("设置通电自启动失败: %v", err)
 		return false
 	}
@@ -1058,7 +1764,11 @@ func (m *Manager) SetSmartStartStop(mode string) bool {
 		return false
 	}
 
-	if err := m.writeHIDFrameLocked(deviceproto.CmdSetSmartStartStop, []byte{payload}, hidControlReportLen); err != nil {
+	// 同 0x0C：固件会比较，但值变了就是一次整页擦写。
+	m.awaitFlashWriteWindowLocked()
+	err := m.sendHIDAckLocked(deviceproto.CmdSetSmartStartStop, []byte{payload}, 1)
+	m.noteFlashWriteLocked()
+	if err != nil {
 		m.logError("设置智能启停失败: %v", err)
 		return false
 	}
@@ -1083,47 +1793,40 @@ func (m *Manager) SetBrightness(percentage int) bool {
 	if percentage < 0 || percentage > 100 {
 		return false
 	}
-
-	switch percentage {
-	case 0:
-		payload := []byte{0x1C, 0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
-		if err := m.writeHIDFrameLocked(0x47, payload, hidControlReportLen); err != nil {
-			m.logError("设置亮度失败: %v", err)
-			return false
-		}
-	case 100:
-		if err := m.writeHIDFrameLocked(0x43, nil, hidControlReportLen); err != nil {
-			m.logError("设置亮度失败: %v", err)
-			return false
-		}
-	default:
+	cfg := m.lightConfig
+	if !m.hasLightConfig {
+		cfg = types.GetDefaultLightStripConfig()
+	}
+	cfg.Brightness = percentage
+	if err := m.setLightStripLocked(cfg); err != nil {
+		m.logError("设置亮度失败: %v", err)
 		return false
 	}
-
+	m.rememberLightConfigLocked(cfg)
 	return true
 }
 
 // 日志辅助方法
 func (m *Manager) logInfo(format string, v ...any) {
 	if m.logger != nil {
-		m.logger.Info(format, v...)
+		logger.Wrapped(m.logger).Info(format, v...)
 	}
 }
 
 func (m *Manager) logError(format string, v ...any) {
 	if m.logger != nil {
-		m.logger.Error(format, v...)
+		logger.Wrapped(m.logger).Error(format, v...)
 	}
 }
 
 func (m *Manager) logWarn(format string, v ...any) {
 	if m.logger != nil {
-		m.logger.Warn(format, v...)
+		logger.Wrapped(m.logger).Warn(format, v...)
 	}
 }
 
 func (m *Manager) logDebug(format string, v ...any) {
 	if m.logger != nil {
-		m.logger.Debug(format, v...)
+		logger.Wrapped(m.logger).Debug(format, v...)
 	}
 }

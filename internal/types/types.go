@@ -175,6 +175,15 @@ type TemperatureSelection struct {
 	// DisableGpu 完全跳过 GPU 温度/功耗读取。混合显卡笔记本上轮询 GPU 传感器
 	// 会持续唤醒独显，开启后控温基准只使用 CPU 温度。
 	DisableGpu bool `json:"disableGpu"`
+	// ExtendedSensors 额外读取内存、硬盘、主板/EC、电源等温度。它们不参与控温，
+	// 只用于展示与散热收益报告；单列开关是因为要为此打开 SMART/SPD/Super I/O 通道，
+	// 对常驻后台的核心不是零成本。
+	ExtendedSensors bool `json:"extendedSensors"`
+	// Compact 请求精简结果：桥接只返回标量读数与 CpuSensors 选中的传感器（多传感器
+	// 平均要用），不再序列化完整传感器清单，并在手动指定 GPU 时只刷新那一块 GPU。
+	// 没有 GUI 在看时清单无人使用，每个采样周期全量构造、序列化、解析纯属浪费。
+	// 旧版桥接不认识该字段，照常返回完整结果，因此新旧组合都能工作。
+	Compact bool `json:"compact,omitempty"`
 }
 
 // NormalizeTemperatureSelection 归一化温度选择配置。
@@ -239,7 +248,8 @@ type FanData struct {
 	ReportID     uint8  `json:"reportId"`
 	MagicSync    uint16 `json:"magicSync"`
 	Command      uint8  `json:"command"`
-	Status       uint8  `json:"status"`
+	FrameLength  uint8  `json:"frameLength"`
+	Status       uint8  `json:"status,omitempty"` // BS1 status byte; BS2PRO uses FrameLength instead.
 	GearSettings uint8  `json:"gearSettings"`
 	CurrentMode  uint8  `json:"currentMode"`
 	Reserved1    uint8  `json:"reserved1"`
@@ -247,6 +257,11 @@ type FanData struct {
 	TargetRPM    uint16 `json:"targetRpm"`
 	MaxGear      string `json:"maxGear"`
 	SetGear      string `json:"setGear"`
+	// SelectedGear 是归一化后的当前挡位：1=静音 2=标准 3=强劲 4=超频，0 表示未知。
+	//
+	// 0xEF 首字节在两条传输上编码不同（BLE 是位域，USB HID 是 0x30+2×(挡位-1)），
+	// 由解析层统一换算后填这里，下游（唤醒序列、设备状态）不必各自判断传输类型。
+	SelectedGear int    `json:"selectedGear"`
 	WorkMode     string `json:"workMode"`
 }
 
@@ -269,17 +284,47 @@ type DeviceDebugFrame struct {
 
 // DeviceSettings contains settings read back from the device firmware.
 type DeviceSettings struct {
-	Available    bool               `json:"available"`
-	Source       string             `json:"source"`
-	ReadAt       string             `json:"readAt"`
-	Model        string             `json:"model,omitempty"`
-	GearRPMTable []DeviceGearRPM    `json:"gearRpmTable,omitempty"`
-	WorkMode     string             `json:"workMode,omitempty"`
-	WorkModeName string             `json:"workModeName,omitempty"`
-	RGBState     string             `json:"rgbState,omitempty"`
-	RGBStateName string             `json:"rgbStateName,omitempty"`
-	Status       *DeviceStatusRead  `json:"status,omitempty"`
-	RawFrames    []DeviceDebugFrame `json:"rawFrames,omitempty"`
+	Available                bool     `json:"available"`
+	Source                   string   `json:"source"`
+	ReadAt                   string   `json:"readAt"`
+	ReadErrors               []string `json:"readErrors,omitempty"`
+	Model                    string   `json:"model,omitempty"`
+	DeviceCPUModel           string   `json:"deviceCpuModel,omitempty"`
+	DeviceCPUModelSource     string   `json:"deviceCpuModelSource,omitempty"`
+	HIDManufacturer          string   `json:"hidManufacturer,omitempty"`
+	HIDProduct               string   `json:"hidProduct,omitempty"`
+	HIDSerialNumber          string   `json:"hidSerialNumber,omitempty"`
+	HIDReleaseNumber         uint16   `json:"hidReleaseNumber,omitempty"`
+	HIDReleaseNumberHex      string   `json:"hidReleaseNumberHex,omitempty"`
+	FirmwareVersion          string   `json:"firmwareVersion,omitempty"`
+	FirmwareVersionRaw       string   `json:"firmwareVersionRaw,omitempty"`
+	ThrmFirmwareVersion      int      `json:"thrmFirmwareVersion,omitempty"` // THRM 定制固件版本（0=原厂）
+	FirmwareReadStatus       string   `json:"firmwareReadStatus,omitempty"`  // ready/failed/unsupported
+	FirmwareReadError        string   `json:"firmwareReadError,omitempty"`
+	DeviceIdentifier         string   `json:"deviceIdentifier,omitempty"`
+	IdentityMarker           string   `json:"identityMarker,omitempty"`
+	IdentityHex              string   `json:"identityHex,omitempty"`
+	ConfigState              string   `json:"configState,omitempty"`
+	ConfigStateName          string   `json:"configStateName,omitempty"`
+	ControllerCapabilityTier *int     `json:"controllerCapabilityTier,omitempty"`
+	// MaxSelectableGear 是按能力档位推导出的、设备真的会切换过去的最高挡位。
+	// 固件对超出的挡位照常回 ACK=1 但不换挡，所以这个值必须由主机自己算。
+	MaxSelectableGear    *int               `json:"maxSelectableGear,omitempty"`
+	RuntimeProfileRaw    *int               `json:"runtimeProfileRaw,omitempty"`
+	MeasuredRPM          *int               `json:"measuredRpm,omitempty"`
+	TargetRPM            *int               `json:"targetRpm,omitempty"`
+	GearRPMTable         []DeviceGearRPM    `json:"gearRpmTable,omitempty"`
+	QueriedWorkState     string             `json:"queriedWorkState,omitempty"`
+	QueriedWorkStateName string             `json:"queriedWorkStateName,omitempty"`
+	LiveModeFlags        string             `json:"liveModeFlags,omitempty"`
+	LiveModeName         string             `json:"liveModeName,omitempty"`
+	ActiveGear           int                `json:"activeGear,omitempty"`
+	SelectedGear         int                `json:"selectedGear,omitempty"`
+	RealtimeActive       *bool              `json:"realtimeActive,omitempty"`
+	RGBState             string             `json:"rgbState,omitempty"`
+	RGBStateName         string             `json:"rgbStateName,omitempty"`
+	Status               *DeviceStatusRead  `json:"status,omitempty"`
+	RawFrames            []DeviceDebugFrame `json:"rawFrames,omitempty"`
 }
 
 type DeviceGearRPM struct {
@@ -341,11 +386,19 @@ type TemperatureData struct {
 	CpuPowerSensors   []PowerSensor          `json:"cpuPowerSensors"`   // 当前识别到的 CPU 功耗传感器
 	GpuPowerSensors   []PowerSensor          `json:"gpuPowerSensors"`   // 当前选中 GPU 的功耗传感器
 	GpuDevices        []TemperatureGPUDevice `json:"gpuDevices"`        // 当前识别到的 GPU 设备列表
-	UpdateTime        int64                  `json:"updateTime"`        // 更新时间戳
-	BridgeOk          bool                   `json:"bridgeOk"`          // 桥接程序是否正常
-	BridgeMsg         string                 `json:"bridgeMessage"`     // 桥接故障提示
-	CPUFanRPM         int                    `json:"cpuFanRpm"`         // 笔记本内置 CPU 风扇转速（0=不可用）
-	GPUFanRPM         int                    `json:"gpuFanRpm"`         // 笔记本内置 GPU 风扇转速（0=不可用）
+	// OtherSensors 是 CPU/GPU 之外能读到的全部温度：内存、硬盘、主板、EC、电源、电池。
+	// 归属由 Key 前缀标明（memory/ storage/ board/ ec/ psu/ battery/），与 cpu/ gpu/ 同一套约定。
+	// 仅在开启扩展传感器时非空，且不参与控温决策。
+	OtherSensors []TemperatureSensor `json:"otherSensors,omitempty"`
+	UpdateTime   int64               `json:"updateTime"`    // 更新时间戳
+	BridgeOk     bool                `json:"bridgeOk"`      // 桥接程序是否正常
+	BridgeMsg    string              `json:"bridgeMessage"` // 桥接故障提示
+	// CPUTempError 是 CPU 温度专属的故障说明与修复指引。
+	// CPU 温度只能由 PawnIO 读取，没有可信的替代来源，因此读不到时必须明确告知用户，
+	// 而不是留一个没有解释的空值。GPU 正常时 BridgeOk 仍为 true，该字段独立生效。
+	CPUTempError string `json:"cpuTempError"`
+	CPUFanRPM    int    `json:"cpuFanRpm"` // 笔记本内置 CPU 风扇转速（0=不可用）
+	GPUFanRPM    int    `json:"gpuFanRpm"` // 笔记本内置 GPU 风扇转速（0=不可用）
 }
 
 // TemperatureHistoryPoint CPU/GPU 温度历史点。
@@ -360,11 +413,62 @@ type TemperatureHistoryPoint struct {
 	GPUFanRPM int     `json:"gpuFanRpm"` // 笔记本内置 GPU 风扇转速（0=不可用）
 }
 
+// TimelineEvent 温度趋势图上标注的一次状态变化（设备断连、切换控温模式、睡眠唤醒等）。
+//
+// LabelKey 存的是前端 i18n 键而不是本地化文案：核心服务常驻后台、不感知 GUI 当前
+// 语言，且事件会跨进程重启持久化，存成中文会让日后切换语言的用户看到混排文案。
+type TimelineEvent struct {
+	Timestamp int64  `json:"timestamp"` // Unix 毫秒
+	Type      string `json:"type"`      // 决定标记颜色，见 TimelineEventType* 常量
+	LabelKey  string `json:"labelKey"`  // 前端 i18n 键
+}
+
+// 时间轴事件分类。前端按此决定参考线颜色。
+const (
+	TimelineEventTypeMode       = "mode"       // 连接、控温模式等常规状态变化
+	TimelineEventTypeDisconnect = "disconnect" // 设备断连
+	TimelineEventTypeResume     = "resume"     // 系统睡眠唤醒
+	TimelineEventTypeProfile    = "profile"    // 曲线方案切换
+)
+
+// 时间轴事件的前端 i18n 键，对应 locales 里的 fanCurve.history.timeline.*。
+const (
+	TimelineKeyDeviceConnected    = "fanCurve.history.timeline.deviceConnected"
+	TimelineKeyDeviceDisconnected = "fanCurve.history.timeline.deviceDisconnected"
+	TimelineKeySmartControlOn     = "fanCurve.history.timeline.smartControlOn"
+	TimelineKeySmartControlOff    = "fanCurve.history.timeline.smartControlOff"
+	TimelineKeyCurveSwitched      = "fanCurve.history.timeline.curveSwitched"
+	TimelineKeyResumeFromSleep    = "fanCurve.history.timeline.resumeFromSleep"
+	TimelineKeySystemSuspended    = "fanCurve.history.timeline.systemSuspended"
+	TimelineKeyCoreStarted        = "fanCurve.history.timeline.coreStarted"
+)
+
+// 温度历史后台保留时长的取值范围。放在 types 而非 temperature 包：配置默认值与归一化
+// 都要用到它，而 temperature 反过来依赖 types。
+const (
+	DefaultTemperatureHistoryRetentionHours = 1
+	MaxTemperatureHistoryRetentionHours     = 24
+)
+
+// NormalizeTemperatureHistoryRetentionHours 把保留时长夹到合法区间；
+// 0（旧配置文件缺少该字段时的零值）按默认处理。
+func NormalizeTemperatureHistoryRetentionHours(hours int) int {
+	if hours < 1 {
+		return DefaultTemperatureHistoryRetentionHours
+	}
+	if hours > MaxTemperatureHistoryRetentionHours {
+		return MaxTemperatureHistoryRetentionHours
+	}
+	return hours
+}
+
 // TemperatureHistoryPayload 温度历史返回载荷。
 type TemperatureHistoryPayload struct {
 	Enabled               bool                      `json:"enabled"`
 	SampleIntervalSeconds int                       `json:"sampleIntervalSeconds"`
+	RetentionHours        int                       `json:"retentionHours"` // 后台保留的历史时长(小时)
 	Points                []TemperatureHistoryPoint `json:"points"`
+	Events                []TimelineEvent           `json:"events"` // 与 Points 同一保留窗口内的状态变化
 }
 
 // BridgeTemperatureData 桥接程序返回的温度数据
@@ -384,9 +488,15 @@ type BridgeTemperatureData struct {
 	CpuPowerSensors   []PowerSensor          `json:"cpuPowerSensors"`
 	GpuPowerSensors   []PowerSensor          `json:"gpuPowerSensors"`
 	GpuDevices        []TemperatureGPUDevice `json:"gpuDevices"`
+	OtherSensors      []TemperatureSensor    `json:"otherSensors"`
 	UpdateTime        int64                  `json:"updateTime"`
 	Success           bool                   `json:"success"`
 	Error             string                 `json:"error"`
+	// CpuTempError 在 GPU 可读、仅 CPU 读不到时也会填充（此时 Success 仍为 true）。
+	CpuTempError string `json:"cpuTempError"`
+	// Compact 表示这是一次精简结果（见 TemperatureSelection.Compact）：CpuSensors 只含
+	// 选中的传感器，GPU/功耗传感器清单与 GpuDevices 为空。旧版桥接不会置位。
+	Compact bool `json:"compact,omitempty"`
 }
 
 // BridgeCommand 桥接程序命令
@@ -415,6 +525,158 @@ type LightStripConfig struct {
 	Speed      string     `json:"speed"`      // fast/medium/slow
 	Brightness int        `json:"brightness"` // 0-100
 	Colors     []RGBColor `json:"colors"`     // 颜色列表
+
+	// SmartTempBands 是智能温控模式下"温度区间 -> 固件原生灯效预设"的映射，
+	// 按 MinTemp 升序排列，第一段的 MinTemp 恒为 0。
+	SmartTempBands []SmartTempLightBand `json:"smartTempBands"`
+	// SmartTempHysteresis 是区间切换的回差（°C），防止临界温度反复抖动。
+	SmartTempHysteresis int `json:"smartTempHysteresis"`
+}
+
+/* ── 智能温控灯效 ──
+
+固件自己读不到电脑温度，所以温度分区完全由主机驱动：主机按当前 CPU/GPU 最高温
+决定该用哪个原生预设，再用 0x44 下发。
+
+这里只使用固件原生预设（0x44），不上传自定义帧。原因是固件的自定义帧提交命令
+0x43 会触发一次 256 字节数据闪存的擦写，而温度分区切换是随负载持续发生的：
+用自定义颜色实现分区，等于把闪存擦写绑到温度曲线上。0x44 只改运行期状态，
+不写闪存，可以任意频繁地切换。
+*/
+
+const (
+	// SmartTempLightMinPreset/SmartTempLightMaxPreset 是固件 0x44 接受的预设范围。
+	// 0 是"停止动画"，业务上不作为区间取值。
+	SmartTempLightMinPreset = 1
+	SmartTempLightMaxPreset = 5
+	// SmartTempLightMaxBands 限制区间数量，避免配置膨胀到无法在界面上展示。
+	SmartTempLightMaxBands = 5
+	// SmartTempLightMaxTemp 是区间下限允许的最高值。
+	SmartTempLightMaxTemp = 110
+	// SmartTempLightMaxHysteresis 是回差上限。
+	SmartTempLightMaxHysteresis = 10
+)
+
+// SmartTempLightBand 是智能温控灯效的一个温度区间。
+type SmartTempLightBand struct {
+	// MinTemp 是该区间的下限（含）。第一段恒为 0，其余必须严格递增。
+	MinTemp int `json:"minTemp"`
+	// Preset 是固件原生灯效预设编号，取值 1..5。
+	Preset int `json:"preset"`
+}
+
+// SmartTempLightStatus 是智能温控灯效当前的运行状态，供界面展示"现在落在哪一段"。
+type SmartTempLightStatus struct {
+	Active      bool `json:"active"`      // 灯带模式是否为 smart_temp 且已下发过预设
+	BandIndex   int  `json:"bandIndex"`   // 当前命中的区间下标；未生效时为 -1
+	Preset      int  `json:"preset"`      // 当前已下发的固件预设；未生效时为 0
+	Temperature int  `json:"temperature"` // 最近一次用于判定的温度
+}
+
+// GetDefaultSmartTempLightBands 返回默认温度分区。它与固件原生预设 1/2/3 在视觉上
+// 依次是绿、黄、红，边界沿用历史行为：<=70°C 绿，71..80°C 黄，>80°C 红。
+func GetDefaultSmartTempLightBands() []SmartTempLightBand {
+	return []SmartTempLightBand{
+		{MinTemp: 0, Preset: 1},
+		{MinTemp: 71, Preset: 2},
+		{MinTemp: 81, Preset: 3},
+	}
+}
+
+// DefaultSmartTempLightHysteresis 是默认回差，沿用历史的 2°C。
+const DefaultSmartTempLightHysteresis = 2
+
+// NormalizeSmartTempLightBands 把任意用户输入整理成一组合法区间：下限升序、
+// 首段为 0、预设落在 1..5、数量不超过上限。返回是否发生了修改。
+func NormalizeSmartTempLightBands(bands []SmartTempLightBand) ([]SmartTempLightBand, bool) {
+	if len(bands) == 0 {
+		return GetDefaultSmartTempLightBands(), true
+	}
+
+	changed := false
+	if len(bands) > SmartTempLightMaxBands {
+		bands = bands[:SmartTempLightMaxBands]
+		changed = true
+	}
+
+	normalized := make([]SmartTempLightBand, 0, len(bands))
+	previousMin := -1
+	for i, band := range bands {
+		preset := band.Preset
+		if preset < SmartTempLightMinPreset || preset > SmartTempLightMaxPreset {
+			preset = SmartTempLightMinPreset
+			changed = true
+		}
+
+		minTemp := band.MinTemp
+		if i == 0 {
+			// 第一段必须覆盖到 0°C，否则低温时没有任何区间命中。
+			if minTemp != 0 {
+				minTemp = 0
+				changed = true
+			}
+		} else {
+			if minTemp > SmartTempLightMaxTemp {
+				minTemp = SmartTempLightMaxTemp
+				changed = true
+			}
+			if minTemp <= previousMin {
+				minTemp = previousMin + 1
+				changed = true
+			}
+		}
+		if minTemp > SmartTempLightMaxTemp {
+			// 上一段已经顶到上限，这一段无处安放，直接丢弃后面的区间。
+			changed = true
+			break
+		}
+
+		if minTemp != band.MinTemp || preset != band.Preset {
+			changed = true
+		}
+		normalized = append(normalized, SmartTempLightBand{MinTemp: minTemp, Preset: preset})
+		previousMin = minTemp
+	}
+
+	if len(normalized) == 0 {
+		return GetDefaultSmartTempLightBands(), true
+	}
+	return normalized, changed
+}
+
+// SelectSmartTempLightBand 返回温度应当落入的区间下标。
+//
+// currentIndex 传入上一次生效的下标可启用回差：只有超过上一段上界 + 回差才向上跳，
+// 只有低于本段下界 - 回差才向下退。currentIndex 为负表示首次判定，直接按阈值取值。
+func SelectSmartTempLightBand(bands []SmartTempLightBand, hysteresis, temperature, currentIndex int) int {
+	if len(bands) == 0 {
+		return -1
+	}
+	if hysteresis < 0 {
+		hysteresis = 0
+	}
+	if hysteresis > SmartTempLightMaxHysteresis {
+		hysteresis = SmartTempLightMaxHysteresis
+	}
+
+	if currentIndex < 0 || currentIndex >= len(bands) {
+		index := 0
+		for i := range bands {
+			if temperature >= bands[i].MinTemp {
+				index = i
+			}
+		}
+		return index
+	}
+
+	index := currentIndex
+	for index+1 < len(bands) && temperature >= bands[index+1].MinTemp+hysteresis {
+		index++
+	}
+	for index > 0 && temperature < bands[index].MinTemp-hysteresis {
+		index--
+	}
+	return index
 }
 
 // SmartControlConfig 智能控温配置
@@ -444,10 +706,8 @@ type NoiseProfilePoint struct {
 type SmartControlConfig struct {
 	Enabled                 bool              `json:"enabled"`                         // 智能耦合控制开关
 	Learning                bool              `json:"learning"`                        // 学习开关
-	PredictiveBoost         bool              `json:"predictiveBoost"`                 // 功耗预测前馈开关(独立于学习)
 	LearningBias            string            `json:"learningBias"`                    // 学习倾向: balanced/cooling/quiet
 	FilterTransientSpike    bool              `json:"filterTransientSpike"`            // 是否过滤孤立温度尖峰
-	LaptopFanGuard          bool              `json:"laptopFanGuard"`                  // 本机风扇联动缓降：本机散热仍高负荷时抑制散热器快速降速(仅支持读取本机风扇的机型生效)
 	TargetTemp              int               `json:"targetTemp"`                      // 目标温度(°C)
 	Aggressiveness          int               `json:"aggressiveness"`                  // 响应激进度(1-10)
 	Hysteresis              int               `json:"hysteresis"`                      // 滞回温差(°C)
@@ -460,7 +720,6 @@ type SmartControlConfig struct {
 	OverheatWeight          int               `json:"overheatWeight"`                  // 过热惩罚权重
 	RPMDeltaWeight          int               `json:"rpmDeltaWeight"`                  // 转速变化惩罚权重
 	NoiseWeight             int               `json:"noiseWeight"`                     // 高转速噪音惩罚权重
-	TrendGain               int               `json:"trendGain"`                       // 温升趋势前馈增益
 	MaxLearnOffset          int               `json:"maxLearnOffset"`                  // 学习偏移上限(RPM)
 	LearnedOffsets          []int             `json:"learnedOffsets"`                  // 每个曲线点的学习偏移(RPM)
 	LearnedOffsetsByProfile map[string][]int  `json:"learnedOffsetsByProfile"`         // 每个曲线方案的学习偏移(RPM)
@@ -473,51 +732,121 @@ type SmartControlConfig struct {
 
 	NoiseProfile          []NoiseProfilePoint `json:"noiseProfile"`          // 实测转速-噪音曲线(麦克风噪音测试结果)
 	NoiseProfileUpdatedAt int64               `json:"noiseProfileUpdatedAt"` // 噪音测试完成时间(Unix 秒)
+
+}
+
+const DefaultRTSSUpdateIntervalMS = 1000
+
+const (
+	RTSSPositionModeAnchor = "anchor"
+	RTSSPositionModeCustom = "custom"
+	defaultRTSSPositionX   = 0
+	defaultRTSSPositionY   = 0
+	minRTSSPosition        = -1000
+	maxRTSSPosition        = 1000
+)
+
+type RTSSConfig struct {
+	Enabled          bool   `json:"enabled"`
+	UpdateIntervalMS int    `json:"updateIntervalMs"`
+	PositionMode     string `json:"positionMode"`
+	PositionX        int    `json:"positionX"`
+	PositionY        int    `json:"positionY"`
+}
+
+func GetDefaultRTSSConfig() RTSSConfig {
+	return RTSSConfig{
+		Enabled:          false,
+		UpdateIntervalMS: DefaultRTSSUpdateIntervalMS,
+		PositionMode:     RTSSPositionModeAnchor,
+		PositionX:        defaultRTSSPositionX,
+		PositionY:        defaultRTSSPositionY,
+	}
+}
+
+func NormalizeRTSSConfig(cfg RTSSConfig) (RTSSConfig, bool) {
+	changed := false
+	switch cfg.UpdateIntervalMS {
+	case 250, 500, 1000, 2000:
+	default:
+		cfg.UpdateIntervalMS = DefaultRTSSUpdateIntervalMS
+		changed = true
+	}
+	if cfg.PositionMode == "" {
+		// Existing installations used the OverlayEditor anchor implicitly.
+		// Keep that behavior when the new setting is absent.
+		cfg.PositionMode = RTSSPositionModeAnchor
+		changed = true
+	}
+	if cfg.PositionMode != RTSSPositionModeAnchor && cfg.PositionMode != RTSSPositionModeCustom {
+		cfg.PositionMode = RTSSPositionModeAnchor
+		changed = true
+	}
+	if cfg.PositionX < minRTSSPosition {
+		cfg.PositionX = minRTSSPosition
+		changed = true
+	} else if cfg.PositionX > maxRTSSPosition {
+		cfg.PositionX = maxRTSSPosition
+		changed = true
+	}
+	if cfg.PositionY < minRTSSPosition {
+		cfg.PositionY = minRTSSPosition
+		changed = true
+	} else if cfg.PositionY > maxRTSSPosition {
+		cfg.PositionY = maxRTSSPosition
+		changed = true
+	}
+	return cfg, changed
 }
 
 // AppConfig 应用配置
 type AppConfig struct {
-	LegionFnQ                LegionFnQConfig           `json:"legionFnQ"`
-	LegionFnQSupport         LegionFnQSupportCache     `json:"legionFnQSupport"`
-	AutoControl              bool                      `json:"autoControl"`              // 智能变频开关
-	ManualGearToggleHotkey   string                    `json:"manualGearToggleHotkey"`   // 切换手动挡位快捷键
-	AutoControlToggleHotkey  string                    `json:"autoControlToggleHotkey"`  // 开关智能变频快捷键
-	CurveProfileToggleHotkey string                    `json:"curveProfileToggleHotkey"` // 切换温控曲线方案快捷键
-	ManualGearLevels         map[string]string         `json:"manualGearLevels"`         // 每个大挡位记忆的小挡位(低中高)
-	ManualGearRPM            map[string]map[string]int `json:"manualGearRpm"`            // 每个大挡位低/中/高的自定义转速
-	FanCurve                 []FanCurvePoint           `json:"fanCurve"`                 // 风扇曲线
-	FanCurveProfiles         []FanCurveProfile         `json:"fanCurveProfiles"`         // 风扇曲线方案列表
-	ActiveFanCurveProfileID  string                    `json:"activeFanCurveProfileId"`  // 当前激活曲线方案ID
-	GearLight                bool                      `json:"gearLight"`                // 挡位灯
-	PowerOnStart             bool                      `json:"powerOnStart"`             // 通电自启动
-	WindowsAutoStart         bool                      `json:"windowsAutoStart"`         // Windows开机自启动
-	ThemeMode                string                    `json:"themeMode"`                // 主题模式: system/light/dark/thrm
-	SmartStartStop           string                    `json:"smartStartStop"`           // 智能启停
-	Brightness               int                       `json:"brightness"`               // 亮度
-	TempUpdateRate           int                       `json:"tempUpdateRate"`           // 温度更新频率(秒)
-	TempSampleCount          int                       `json:"tempSampleCount"`          // 温度采样次数(用于平均)
-	TempSource               string                    `json:"tempSource"`               // 控温温度来源: max/cpu/gpu
-	DisableGpuMonitoring     bool                      `json:"disableGpuMonitoring"`     // 停用 GPU 温度监测(混合显卡防止独显被轮询唤醒)
-	GpuDevice                string                    `json:"gpuDevice"`                // GPU 设备选择: auto 或设备 key
-	CpuSensor                string                    `json:"cpuSensor"`                // CPU 传感器选择: auto 或传感器 key
-	CpuSensors               []string                  `json:"cpuSensors"`               // CPU 多传感器选择(多核平均): 为空则按 cpuSensor 单选/自动
-	GpuSensor                string                    `json:"gpuSensor"`                // GPU 传感器选择: auto 或传感器 key
-	WindowBlur               string                    `json:"windowBlur"`               // 窗口材质: auto/acrylic/mica/tabbed/off；兼容旧值 on
-	SuspendFanOff            bool                      `json:"suspendFanOff"`            // 系统休眠/睡眠时自动归零转速并关闭挡位灯与 RGB
-	ConfigPath               string                    `json:"configPath"`               // 配置文件路径
-	ManualGear               string                    `json:"manualGear"`               // 手动挡位设置
-	ManualLevel              string                    `json:"manualLevel"`              // 手动挡位级别(低中高)
-	DebugMode                bool                      `json:"debugMode"`                // 调试模式
-	GuiMonitoring            bool                      `json:"guiMonitoring"`            // GUI监控开关
-	CustomSpeedEnabled       bool                      `json:"customSpeedEnabled"`       // 自定义转速开关
-	CustomSpeedRPM           int                       `json:"customSpeedRPM"`           // 自定义转速值(无上下限)
-	IgnoreDeviceOnReconnect  bool                      `json:"ignoreDeviceOnReconnect"`  // 断连后忽略设备状态(保持APP配置)
-	LastDeviceTransport      string                    `json:"lastDeviceTransport"`      // 上次成功连接的传输方式("hid"/"ble")，用于重启后恢复重连偏好
+	LegionFnQ                        LegionFnQConfig           `json:"legionFnQ"`
+	LegionFnQSupport                 LegionFnQSupportCache     `json:"legionFnQSupport"`
+	AutoControl                      bool                      `json:"autoControl"`                      // 智能变频开关
+	ManualGearToggleHotkey           string                    `json:"manualGearToggleHotkey"`           // 切换手动挡位快捷键
+	AutoControlToggleHotkey          string                    `json:"autoControlToggleHotkey"`          // 开关智能变频快捷键
+	CurveProfileToggleHotkey         string                    `json:"curveProfileToggleHotkey"`         // 切换温控曲线方案快捷键
+	ManualGearLevels                 map[string]string         `json:"manualGearLevels"`                 // 每个大挡位记忆的小挡位(低中高)
+	ManualGearRPM                    map[string]map[string]int `json:"manualGearRpm"`                    // 每个大挡位低/中/高的自定义转速
+	FanCurve                         []FanCurvePoint           `json:"fanCurve"`                         // 风扇曲线
+	FanCurveProfiles                 []FanCurveProfile         `json:"fanCurveProfiles"`                 // 风扇曲线方案列表
+	ActiveFanCurveProfileID          string                    `json:"activeFanCurveProfileId"`          // 当前激活曲线方案ID
+	GearLight                        bool                      `json:"gearLight"`                        // 挡位灯
+	SuspendTurnOff                   bool                      `json:"suspendTurnOff"`                   // 系统休眠时关闭风扇与灯效，唤醒后自动恢复
+	PowerOnStart                     bool                      `json:"powerOnStart"`                     // 通电自启动
+	WindowsAutoStart                 bool                      `json:"windowsAutoStart"`                 // Windows开机自启动
+	DisableSystemTray                bool                      `json:"disableSystemTray"`                // 关闭系统托盘图标(取反语义：旧配置缺字段时默认显示托盘)
+	ThemeMode                        string                    `json:"themeMode"`                        // 主题模式: system/light/dark/thrm
+	UILanguage                       string                    `json:"uiLanguage"`                       // 界面语言(zh-CN/en-US/ja-JP/ko-KR)，供托盘与系统通知使用；空表示按系统语言推断。仅由 SetUILanguage 维护
+	SmartStartStop                   string                    `json:"smartStartStop"`                   // 智能启停
+	Brightness                       int                       `json:"brightness"`                       // 亮度
+	TempUpdateRate                   int                       `json:"tempUpdateRate"`                   // 温度更新频率(秒)
+	TempSampleCount                  int                       `json:"tempSampleCount"`                  // 温度采样次数(用于平均)
+	TempSource                       string                    `json:"tempSource"`                       // 控温温度来源: max/cpu/gpu
+	TemperatureHistoryRetentionHours int                       `json:"temperatureHistoryRetentionHours"` // 温度历史后台保留时长(小时)，默认1
+	DisableGpuMonitoring             bool                      `json:"disableGpuMonitoring"`             // 停用 GPU 温度监测(混合显卡防止独显被轮询唤醒)
+	GpuDevice                        string                    `json:"gpuDevice"`                        // GPU 设备选择: auto 或设备 key
+	CpuSensor                        string                    `json:"cpuSensor"`                        // CPU 传感器选择: auto 或传感器 key
+	CpuSensors                       []string                  `json:"cpuSensors"`                       // CPU 多传感器选择(多核平均): 为空则按 cpuSensor 单选/自动
+	GpuSensor                        string                    `json:"gpuSensor"`                        // GPU 传感器选择: auto 或传感器 key
+	WindowBlur                       string                    `json:"windowBlur"`                       // 窗口材质: auto/acrylic/mica/tabbed/off；兼容旧值 on
+	ConfigPath                       string                    `json:"configPath"`                       // 配置文件路径
+	ManualGear                       string                    `json:"manualGear"`                       // 手动挡位设置
+	ManualLevel                      string                    `json:"manualLevel"`                      // 手动挡位级别(低中高)
+	DebugMode                        bool                      `json:"debugMode"`                        // 调试模式
+	GuiMonitoring                    bool                      `json:"guiMonitoring"`                    // 已废弃：健康监控/自愈现在无条件运行，保留字段仅为兼容旧配置文件
+	CustomSpeedEnabled               bool                      `json:"customSpeedEnabled"`               // 自定义转速开关
+	CustomSpeedRPM                   int                       `json:"customSpeedRPM"`                   // 自定义转速值(无上下限)
+	IgnoreDeviceOnReconnect          bool                      `json:"ignoreDeviceOnReconnect"`          // 断连后忽略设备状态(保持APP配置)
+	LastDeviceTransport              string                    `json:"lastDeviceTransport"`              // 上次成功连接的传输方式("hid"/"ble")，用于重启后恢复重连偏好
+	FlydigiCompat                    bool                      `json:"flydigiCompat"`                    // 飞智空间站兼容：阻止其后台服务(LocalSystem)接管散热器
+	RTSS                             RTSSConfig                `json:"rtss"`                             // RTSS 游戏内叠加层转速输出
 
-	SpeedAvoidance           SpeedAvoidanceConfig      `json:"speedAvoidance"`           // 智能控温转速避让
-	TimeCurveSchedule        TimeCurveScheduleConfig   `json:"timeCurveSchedule"`        // 分时曲线计划
-	SmartControl             SmartControlConfig        `json:"smartControl"`             // 学习型智能控温配置
-	LightStrip               LightStripConfig          `json:"lightStrip"`               // 灯带配置
+	TimeCurveSchedule TimeCurveScheduleConfig `json:"timeCurveSchedule"` // 分时曲线计划
+	SmartControl      SmartControlConfig      `json:"smartControl"`      // 学习型智能控温配置
+	CoolingBenefit    CoolingBenefitState     `json:"coolingBenefit"`    // 散热收益实测与日常统计（与学习模式无关）
+	LightStrip        LightStripConfig        `json:"lightStrip"`        // 灯带配置
 }
 
 // GetDefaultLightStripConfig 获取默认灯带配置
@@ -531,6 +860,8 @@ func GetDefaultLightStripConfig() LightStripConfig {
 			{R: 0, G: 255, B: 0},
 			{R: 0, G: 128, B: 255},
 		},
+		SmartTempBands:      GetDefaultSmartTempLightBands(),
+		SmartTempHysteresis: DefaultSmartTempLightHysteresis,
 	}
 }
 
@@ -545,10 +876,8 @@ func GetDefaultSmartControlConfig(curve []FanCurvePoint) SmartControlConfig {
 	return SmartControlConfig{
 		Enabled:              true,
 		Learning:             true,
-		PredictiveBoost:      true,
 		LearningBias:         LearningBiasBalanced,
 		FilterTransientSpike: true,
-		LaptopFanGuard:       true,
 		TargetTemp:           68,
 		Aggressiveness:       5,
 		Hysteresis:           2,
@@ -561,7 +890,6 @@ func GetDefaultSmartControlConfig(curve []FanCurvePoint) SmartControlConfig {
 		OverheatWeight:       8,
 		RPMDeltaWeight:       5,
 		NoiseWeight:          4,
-		TrendGain:            5,
 		MaxLearnOffset:       300,
 		LearnedOffsets:       offsets,
 		LearnedOffsetsHeat:   heatOffsets,
@@ -651,22 +979,24 @@ var BS1GearCommands = map[string]GearCommand{
 
 // BS1 BLE 命令常量
 var (
-	// BS1CmdEnterDynamic 进入动态转速模式
-	BS1CmdEnterDynamic = deviceproto.BuildFrame(deviceproto.CmdRGBEnable, 0x01)
+	// BS1CmdEnterRealtime 进入实时转速模式（0x23）。
+	// 必须先发它，随后的 0x21 目标转速才会生效；它同时会把设备从挡位模式切走，
+	// 所以只能在确实要做实时控制时发送——当保活包用会让挡位掉到 0 转。
+	BS1CmdEnterRealtime = deviceproto.BuildFrame(deviceproto.CmdEnterRealtimeRPM)
 	// BS1CmdPowerOnStartEnable 开启通电自启动
 	BS1CmdPowerOnStartEnable = deviceproto.BuildFrame(deviceproto.CmdSetPowerOnStart, 0x01)
 	// BS1CmdPowerOnStartDisable 关闭通电自启动
 	BS1CmdPowerOnStartDisable = deviceproto.BuildFrame(deviceproto.CmdSetPowerOnStart, 0x02)
-	// BS1CmdHeartbeat1 动态模式心跳包1
-	BS1CmdHeartbeat1 = deviceproto.BuildFrame(deviceproto.CmdEnterRealtimeRPM)
-	// BS1CmdHeartbeat2 动态模式心跳包2
-	BS1CmdHeartbeat2 = deviceproto.BuildFrame(deviceproto.CmdRGBStatus)
+	// BS1CmdKeepAlive 连接保活包（0x45 RGB 状态查询）。
+	// 纯查询，不改变风扇模式，挡位模式与实时模式下都可以安全发送。
+	BS1CmdKeepAlive = deviceproto.BuildFrame(deviceproto.CmdRGBStatus)
 )
 
 // BS1DeviceName BS1 蓝牙设备名称
 const BS1DeviceName = "Flydigi BS1"
 
-// GearCommands 预设挡位命令
+// GearCommands 是 App 的 12 个虚拟预设；固件只有 4 个硬件槽位。
+// 选择低/中/高时，App 会把对应 RPM 写入该大挡位的同一个硬件槽位并立即切换。
 var GearCommands = map[string][]GearCommand{
 	"静音": {
 		{"1挡低", buildGearRPMCommand(0, 1300), 1300},
@@ -694,10 +1024,12 @@ func buildGearRPMCommand(gear int, rpm int) []byte {
 	return deviceproto.BuildFrame(deviceproto.CmdSetGearRPM, byte(gear), byte(rpm), byte(rpm>>8))
 }
 
-// 手动挡位转速约束（固件不上报最高转速, 也不做上限裁剪, 由 App 约束）
+// 手动挡位转速约束。协议字段可容纳更高数值，App 开放到 5000 RPM。
 const (
 	ManualGearMinRPM = 800  // 自定义挡位转速下限
-	ManualGearMaxRPM = 4500 // 自定义挡位转速上限
+	ManualGearMaxRPM = 5000 // 自定义挡位转速上限
+	// RealtimeRPMMax 是实时转速（0x21）的上限。协议字段是 uint16，App 开放到 5000 RPM。
+	RealtimeRPMMax = 5000
 )
 
 // ManualGearOrder 四个大挡位从低到高顺序
@@ -706,7 +1038,8 @@ var ManualGearOrder = []string{"静音", "标准", "强劲", "超频"}
 // ManualLevelOrder 每个大挡位的小挡位从低到高顺序
 var ManualLevelOrder = []string{"低", "中", "高"}
 
-// DefaultManualGearRPM 出厂默认的 12 个挡位转速 (gear -> level -> rpm)
+// DefaultManualGearRPM 是 App 的 12 个虚拟预设，不是固件中的 12 个槽位。
+// 固件 0x06 的四个默认值 1700/2400/3000/4000 分别对应前三挡“中”和超频“高”。
 var DefaultManualGearRPM = map[string]map[string]int{
 	"静音": {"低": 1300, "中": 1700, "高": 1900},
 	"标准": {"低": 2100, "中": 2400, "高": 2700},
@@ -871,33 +1204,37 @@ func GetDefaultConfig(isAutoStart bool) AppConfig {
 		},
 		ActiveFanCurveProfileID: "default",
 		GearLight:               true,
+		SuspendTurnOff:          false,
 		PowerOnStart:            false,
 		WindowsAutoStart:        false,
+		DisableSystemTray:       false,
 		ThemeMode:               ThemeModeSystem,
 		SmartStartStop:          "off",
 		Brightness:              100,
 		TempUpdateRate:          2,
 		TempSampleCount:         1,
-		TempSource:              defaultTempSelection.TempSource,
-		GpuDevice:               defaultTempSelection.GpuDevice,
-		CpuSensor:               defaultTempSelection.CpuSensor,
-		CpuSensors:              nil,
-		GpuSensor:               defaultTempSelection.GpuSensor,
-		WindowBlur:              WindowBlurAuto,
-		SuspendFanOff:           false,
-		ConfigPath:              "",
-		ManualGear:              "标准",
-		ManualLevel:             "中",
-		DebugMode:               false,
-		GuiMonitoring:           true,
-		CustomSpeedEnabled:      false,
-		CustomSpeedRPM:          2000,
-		IgnoreDeviceOnReconnect: true, // 默认开启，防止断连后误判用户手动切换
-		SpeedAvoidance:          GetDefaultSpeedAvoidanceConfig(),
-		TimeCurveSchedule:       GetDefaultTimeCurveScheduleConfig(),
-		SmartControl:            GetDefaultSmartControlConfig(defaultCurve),
-		LightStrip:              GetDefaultLightStripConfig(),
-		LegionFnQ:               GetDefaultLegionFnQConfig(),
-		LegionFnQSupport:        LegionFnQSupportCache{},
+		// 显式写入默认值，避免新装配置文件里出现一个非法的 0。
+		TemperatureHistoryRetentionHours: DefaultTemperatureHistoryRetentionHours,
+		TempSource:                       defaultTempSelection.TempSource,
+		GpuDevice:                        defaultTempSelection.GpuDevice,
+		CpuSensor:                        defaultTempSelection.CpuSensor,
+		CpuSensors:                       nil,
+		GpuSensor:                        defaultTempSelection.GpuSensor,
+		WindowBlur:                       WindowBlurAuto,
+		ConfigPath:                       "",
+		ManualGear:                       "标准",
+		ManualLevel:                      "中",
+		DebugMode:                        false,
+		GuiMonitoring:                    true,
+		CustomSpeedEnabled:               false,
+		CustomSpeedRPM:                   2000,
+		IgnoreDeviceOnReconnect:          true,  // 默认开启，防止断连后误判用户手动切换
+		FlydigiCompat:                    false, // 默认关闭：会改写设备安全描述符，必须由用户显式开启
+		RTSS:                             GetDefaultRTSSConfig(),
+		TimeCurveSchedule:                GetDefaultTimeCurveScheduleConfig(),
+		SmartControl:                     GetDefaultSmartControlConfig(defaultCurve),
+		LightStrip:                       GetDefaultLightStripConfig(),
+		LegionFnQ:                        GetDefaultLegionFnQConfig(),
+		LegionFnQSupport:                 LegionFnQSupportCache{},
 	}
 }

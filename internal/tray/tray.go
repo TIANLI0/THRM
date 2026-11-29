@@ -7,17 +7,34 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf16"
 
 	"fyne.io/systray"
 	"github.com/TIANLI0/THRM/internal/appmeta"
+	"github.com/TIANLI0/THRM/internal/coremsg"
+	"github.com/TIANLI0/THRM/internal/logger"
+	"github.com/TIANLI0/THRM/internal/mainthread"
 	"github.com/TIANLI0/THRM/internal/types"
 )
 
 const (
 	// trayAutoStartSettleDelay 自启动首次注册托盘前，要求任务栏通知区域持续稳定的时长。
 	trayAutoStartSettleDelay = 3 * time.Second
+	// trayFirstRegisterSettleDelay 非自启动的首次注册所要求的稳定时长。看门狗重启、
+	// GUI 首次拉起核心也可能落在登录初期，只是通常已晚于登录高峰，等待取得更短。
+	trayFirstRegisterSettleDelay = 1 * time.Second
 	// trayAutoStartSettleTimeout 等待通知区域稳定的最长时间，超时后仍会尝试注册以免永不显示。
 	trayAutoStartSettleTimeout = 25 * time.Second
+	// trayLoginPhaseWindow 开机后视为登录阶段的时长；超过它才启动的实例不再等待稳定。
+	trayLoginPhaseWindow = 3 * time.Minute
+	// trayNotifyAreaWatchWindow 注册图标后继续监视通知区域重建的时长，过后交给定期健康检查。
+	trayNotifyAreaWatchWindow = 30 * time.Second
+	// trayIconCheckInterval 是健康监控检查通知区域是否被重建的间隔，只是一次窗口查找，代价很低。
+	trayIconCheckInterval = 30 * time.Second
+	// trayIconFallbackRefresh 是无条件重设托盘图标的兜底间隔。每次重设都要对图标做 md5、
+	// 写临时文件检查并跨进程 Shell_NotifyIcon，Explorer 还会随之重绘；重建已由句柄检查与
+	// TaskbarCreated 覆盖，兜底只需应对两者都漏掉的情况。
+	trayIconFallbackRefresh = 10 * time.Minute
 	// trayReadyRecoveryDelay is the grace period before rebuilding a systray
 	// instance that is initialized but never becomes ready.
 	trayReadyRecoveryDelay = 75 * time.Second
@@ -27,6 +44,10 @@ const (
 	// trayStatusRefreshInterval balances fresh visible status with the cost of
 	// cross-thread Windows tray updates. Fan control is independent of this UI refresh.
 	trayStatusRefreshInterval = 5 * time.Second
+	// maxSystrayInstances 限制单个进程生命周期内创建 systray 实例的总次数，
+	// 理由见 systrayBudgetExhausted。取 200：正常使用下 Explorer 重启、休眠唤醒、
+	// 可见性开关加起来也远达不到，而进程级回调槽位上限约为它的十倍。
+	maxSystrayInstances = 200
 )
 
 // Manager 系统托盘管理器
@@ -65,6 +86,15 @@ type Manager struct {
 	// 开机自启动相关：自启动时延时注册，等待任务栏通知区域稳定后再注册托盘
 	autoStartLaunch int32 // atomic: 1=本次进程由开机自启动触发
 	instanceCount   int32 // atomic: systray 实例运行计数，用于识别首次注册
+
+	// 托盘可见性：用户可在设置里关闭系统托盘图标。关闭期间监督协程停在等待状态，
+	// 不再创建 systray 实例；重新打开时经 enableCh 唤醒它重新注册图标。
+	disabled int32         // atomic: 1=用户已关闭托盘
+	enableCh chan struct{} // 容量 1 的唤醒信号
+
+	// lastTooltip 是最近一次按真实状态渲染的悬浮提示（string）。图标刷新必须原样恢复它：
+	// 状态轮询只在状态变化时才重写提示，刷新若换成通用文案，真实状态会一直丢到下次变化。
+	lastTooltip atomic.Value
 }
 
 // MenuItems 托盘菜单项结构
@@ -73,6 +103,8 @@ type MenuItems struct {
 	DeviceStatus   *systray.MenuItem
 	CPUTemperature *systray.MenuItem
 	GPUTemperature *systray.MenuItem
+	CPUPower       *systray.MenuItem
+	GPUPower       *systray.MenuItem
 	FanSpeed       *systray.MenuItem
 	CurveSelect    *systray.MenuItem
 	AutoControl    *systray.MenuItem
@@ -87,19 +119,120 @@ type CurveOption struct {
 
 // Status 状态信息
 type Status struct {
-	Connected            bool
-	CPUTemp              int
-	GPUTemp              int
-	CurrentRPM           uint16
-	AutoControlState     bool
-	ActiveCurveProfileID string
-	CurveProfiles        []CurveOption
+	Connected bool
+	CPUTemp   int
+	GPUTemp   int
+	// 功耗读数并非所有机型都有（需要 PawnIO 且 CPU/GPU 支持），0 表示读不到。
+	// 读不到时托盘不显示对应条目，而不是显示一个会误导人的 0 W。
+	CPUPower float64
+	GPUPower float64
+	// GPUMonitoringDisabled 表示用户主动关闭了 GPU 监测（混合显卡防止独显被唤醒）。
+	// 这与"读不到"是两码事：读不到显示"无数据"是有用的诊断信息，而用户自己关掉的
+	// 东西再摆在菜单里只会让人以为出了故障，直接隐藏。
+	GPUMonitoringDisabled bool
+	CurrentRPM            uint16
+	AutoControlState      bool
+	ActiveCurveProfileID  string
+	CurveProfiles         []CurveOption
+}
+
+// trayTooltipMaxUnits 是 Windows 通知图标提示文本的硬上限（UTF-16 单元）。
+//
+// fyne.io/systray 的结构体里 Tip 虽然是 [128]uint16，但它从不调用 NIM_SETVERSION，
+// 于是 shell 按旧版协议处理，实际只显示前 64 个单元——而且是直接截断，不给任何提示。
+// 早先那版三行提示正好 65 个单元，用户看到的是"风扇: 180"，最后一位被吃掉了。
+const trayTooltipMaxUnits = 64
+
+// utf16Len 按 UTF-16 单元数计长度。中文和数字都在 BMP 内各占 1 个单元，
+// 补充平面字符（表情之类）占 2 个，用 rune 数会低估。
+func utf16Len(s string) int {
+	return len(utf16.Encode([]rune(s)))
+}
+
+// buildTrayTooltip 在 64 单元预算内拼装提示文本。
+//
+// 放不下就整行丢弃，绝不交给 Windows 从中间截断——被切掉半个数字的"风扇: 180"
+// 比没有这一行更糟，用户会把它当成真实读数。
+func buildTrayTooltip(header string, lines []string) string {
+	out := header
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		candidate := out + "\n" + line
+		if utf16Len(candidate) > trayTooltipMaxUnits {
+			break
+		}
+		out = candidate
+	}
+	return out
+}
+
+// formatTooltipReadings 拼出悬浮提示里的读数行。
+//
+// 温度与功耗按设备合并成一行（"CPU 54°C 28W"）而不是各占一行：预算只有 64 个单元，
+// 分行写光是标签就要吃掉十几个。功耗取整——悬浮提示是用来扫一眼的，小数位不值那两格。
+//
+// 可见性与右键菜单同一套规则：用户关掉 GPU 监测就不提 GPU，功耗读不到就不提功耗。
+func formatTooltipReadings(status Status) []string {
+	cpu := fmt.Sprintf("CPU %d°C", status.CPUTemp)
+	if status.CPUPower > 0 {
+		cpu += fmt.Sprintf(" %.0fW", status.CPUPower)
+	}
+	readings := cpu
+
+	if !status.GPUMonitoringDisabled {
+		gpu := fmt.Sprintf("GPU %d°C", status.GPUTemp)
+		if status.GPUPower > 0 {
+			gpu += fmt.Sprintf(" %.0fW", status.GPUPower)
+		}
+		readings += "  " + gpu
+	}
+
+	lines := []string{readings}
+	if status.CurrentRPM > 0 {
+		lines = append(lines, coremsg.Tf(coremsg.TrayTooltipFan, status.CurrentRPM))
+	}
+	return lines
+}
+
+// statusTooltip 按设备状态生成悬浮提示。
+func statusTooltip(status Status) string {
+	if !status.Connected {
+		return coremsg.Tf(coremsg.TrayTooltipDisconnected, appmeta.AppName)
+	}
+	if status.AutoControlState {
+		return buildTrayTooltip(coremsg.Tf(coremsg.TrayTooltipSmartControl, appmeta.AppName), formatTooltipReadings(status))
+	}
+	return buildTrayTooltip(coremsg.Tf(coremsg.TrayTooltipManualMode, appmeta.AppName), formatTooltipReadings(status))
+}
+
+// runningTooltip 是尚未渲染真实状态时的通用悬浮提示。
+func runningTooltip() string {
+	return coremsg.Tf(coremsg.TrayTooltipRunning, appmeta.AppName)
+}
+
+// setTooltip 设置悬浮提示并记住它，供图标刷新时原样恢复。只能在 UI 队列中调用。
+func (m *Manager) setTooltip(text string) {
+	m.lastTooltip.Store(text)
+	systray.SetTooltip(text)
+}
+
+// currentTooltip 返回最近一次渲染的悬浮提示；尚未渲染过真实状态时退回通用文案。
+func (m *Manager) currentTooltip() string {
+	if text, ok := m.lastTooltip.Load().(string); ok && text != "" {
+		return text
+	}
+	return runningTooltip()
 }
 
 func statusEqual(left, right Status) bool {
 	if left.Connected != right.Connected ||
 		left.CPUTemp != right.CPUTemp ||
 		left.GPUTemp != right.GPUTemp ||
+		left.CPUPower != right.CPUPower ||
+		left.GPUPower != right.GPUPower ||
+		left.GPUMonitoringDisabled != right.GPUMonitoringDisabled ||
 		left.CurrentRPM != right.CurrentRPM ||
 		left.AutoControlState != right.AutoControlState ||
 		left.ActiveCurveProfileID != right.ActiveCurveProfileID ||
@@ -122,6 +255,7 @@ func NewManager(logger types.Logger, iconData []byte) *Manager {
 		uiQueue:        make(chan func(), 64),
 		iconData:       iconData,
 		curveMenuItems: make(map[string]*systray.MenuItem),
+		enableCh:       make(chan struct{}, 1),
 	}
 }
 
@@ -156,6 +290,92 @@ func (m *Manager) SetAutoStartLaunch(v bool) {
 
 func (m *Manager) isAutoStartLaunch() bool {
 	return atomic.LoadInt32(&m.autoStartLaunch) == 1
+}
+
+// SetEnabled 设置系统托盘图标是否可见。
+//
+// 关闭时立即结束当前 systray 消息循环以移除通知区域图标，并让监督协程停止重建；
+// 重新打开时唤醒监督协程重新注册。可在 Init 之前调用，用于决定启动时是否显示托盘。
+func (m *Manager) SetEnabled(enabled bool) {
+	if enabled {
+		if !atomic.CompareAndSwapInt32(&m.disabled, 1, 0) {
+			return
+		}
+		m.logInfo("系统托盘已启用，准备重新注册托盘图标")
+		select {
+		case m.enableCh <- struct{}{}:
+		default:
+		}
+		return
+	}
+
+	if !atomic.CompareAndSwapInt32(&m.disabled, 0, 1) {
+		return
+	}
+	m.logInfo("系统托盘已在设置中关闭，正在移除托盘图标")
+	atomic.StoreInt32(&m.readyState, 0)
+	// 尚未 Init 时消息循环还没起来，无需（也不应）调用 systray.Quit；
+	// 监督协程会在启动前看到 disabled 并直接停在等待状态。
+	if atomic.LoadInt32(&m.initialized) == 0 {
+		return
+	}
+	go m.quitSystrayInstance()
+}
+
+// systrayBudgetExhausted 报告本进程是否已用尽允许创建的 systray 实例数。
+//
+// 每建一次实例，systray 的 initInstance 都会调用 windows.NewCallback 注册窗口过程，
+// 而回调槽位是进程级的、数量有限且永不回收。托盘若陷入"建起来就失效"的病态循环，
+// 无限重试最终会耗尽槽位，此后连 initInstance 自己都会 panic——重建从此静默失效，
+// 现场也没有任何线索。到达上限时明确放弃，把状态变成一条可操作的日志。
+func (m *Manager) systrayBudgetExhausted() bool {
+	return atomic.LoadInt32(&m.instanceCount) >= maxSystrayInstances
+}
+
+// quitSystrayInstance 结束当前 systray 消息循环。
+//
+// 不能直接用 systray.Quit()：它被包级 `quitOnce sync.Once` 保护，而 Register/Run 都不
+// 重置该 Once，因此整个进程生命周期内只有第一次调用真正生效。托盘的每条自愈路径
+// （ready 超时重建、图标/菜单创建失败重建、可见性开关）都靠"结束消息循环 → 监督协程
+// 重建实例"来恢复，一旦这个 Once 被用掉（比如用户开关过一次托盘可见性），后续调用全
+// 变成静默空操作：核心进程还在跑、风扇还在控，托盘图标却再也回不来，用户看到的就是
+// "后台没了"。因此优先直接向本进程的托盘窗口投递 WM_CLOSE——那正是 systray.Quit()
+// 内部所做的事——只在拿不到窗口句柄时才退回 systray.Quit()。
+func (m *Manager) quitSystrayInstance() {
+	defer func() {
+		if r := recover(); r != nil {
+			m.logDebug("结束系统托盘消息循环时发生错误（可忽略）: %v", r)
+		}
+	}()
+
+	if postSystrayClose() {
+		return
+	}
+	systray.Quit()
+}
+
+// IsEnabled 返回系统托盘图标当前是否处于启用状态。
+func (m *Manager) IsEnabled() bool {
+	return atomic.LoadInt32(&m.disabled) == 0
+}
+
+func (m *Manager) isDisabled() bool {
+	return atomic.LoadInt32(&m.disabled) == 1
+}
+
+// waitForEnable 阻塞直到托盘被重新启用，返回 false 表示进程正在退出。
+func (m *Manager) waitForEnable() bool {
+	m.logDebug("系统托盘处于关闭状态，等待被重新启用")
+	for {
+		select {
+		case <-m.done:
+			return false
+		case <-m.enableCh:
+			if !m.isDisabled() {
+				return true
+			}
+		}
+	}
 }
 
 // Init 初始化系统托盘
@@ -199,11 +419,37 @@ func (m *Manager) supervise() {
 		default:
 		}
 
+		// 用户在设置里关掉了托盘：不创建实例，停在这里等重新启用。
+		if m.isDisabled() {
+			if !m.waitForEnable() {
+				return
+			}
+			backoff = time.Second
+			continue
+		}
+
+		if m.systrayBudgetExhausted() {
+			m.logError("系统托盘已重建 %d 次仍未稳定，停止继续重建以免耗尽系统资源；请重启 THRM 核心服务",
+				atomic.LoadInt32(&m.instanceCount))
+			return
+		}
+
 		ran := m.runSystrayInstance()
 
 		select {
 		case <-m.done:
 			return
+		default:
+		}
+
+		// 消息循环是被 SetEnabled 主动结束的，不算异常退出，也不该走重建退避。
+		if m.isDisabled() {
+			continue
+		}
+		select {
+		case <-m.enableCh:
+			// 刚关掉又立刻打开：退出同样是我们主动触发的，直接重建。
+			continue
 		default:
 		}
 
@@ -252,34 +498,54 @@ func (m *Manager) runSystrayInstance() (ran time.Duration) {
 		return 0
 	}
 
-	// 开机自启动时外壳窗口可能创建很早，但通知区域尚未稳定，过早注册会导致图标被
-	// 静默丢弃。仅对首次注册（开机阶段）追加稳定等待；后续因 Explorer 重启等触发的
-	// 重建无需再延时。
-	if atomic.AddInt32(&m.instanceCount, 1) == 1 && m.isAutoStartLaunch() {
-		m.logInfo("自启动模式：等待任务栏通知区域稳定后再注册系统托盘")
-		waitForTraySettle(m.done, trayAutoStartSettleDelay, trayAutoStartSettleTimeout)
-		select {
-		case <-m.done:
-			close(instanceDone)
-			return 0
-		default:
+	// 外壳窗口可能创建得很早，但通知区域尚未稳定，过早注册会让图标被静默丢弃。
+	// 首次注册一律追加稳定等待（自启动等更久）；后续由 Explorer 重启等触发的重建
+	// 已经晚于登录高峰，systray 自己会响应 TaskbarCreated，无需再延时。
+	if atomic.AddInt32(&m.instanceCount, 1) == 1 {
+		settle := trayFirstRegisterSettleDelay
+		if m.isAutoStartLaunch() {
+			settle = trayAutoStartSettleDelay
 		}
-		m.logInfo("任务栏通知区域已就绪，开始注册系统托盘")
+		// 开机很久之后才启动时任务栏早已稳定，再等只是延后图标出现；
+		// 万一之后仍被重建，watchNotifyAreaRebuild 会补上。
+		if systemUptime() > trayLoginPhaseWindow {
+			settle = 0
+		}
+		if settle > 0 {
+			m.logInfo("等待任务栏通知区域稳定 %v 后再注册系统托盘", settle)
+			waitForTraySettle(m.done, settle, trayAutoStartSettleTimeout)
+			select {
+			case <-m.done:
+				close(instanceDone)
+				return 0
+			default:
+			}
+			m.logInfo("任务栏通知区域已就绪，开始注册系统托盘")
+		}
+	}
+
+	// 等待期间用户可能已经关掉了托盘：此时不要注册图标，让监督协程停在等待状态。
+	if m.isDisabled() {
+		close(instanceDone)
+		return 0
 	}
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
 	start := time.Now()
-	func() {
+	// macOS 的 NSApp 只能在进程主线程上运行，mainthread.Call 把消息循环交给主线程；
+	// 其它平台就地执行，仍在当前已锁定的线程上。
+	mainthread.Call(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				m.logError("托盘消息循环发生panic: %v", r)
 			}
 		}()
+		prepareNativeTrayApp()
 		// onReady 由 systray 在内部 goroutine 触发；消息循环在此阻塞。
 		systray.Run(m.onTrayReady, m.onTrayExit)
-	}()
+	})
 	ran = time.Since(start)
 
 	atomic.StoreInt32(&m.readyState, 0)
@@ -310,7 +576,7 @@ func (m *Manager) onTrayReady() {
 	if err := m.setupIcon(); err != nil {
 		m.logError("设置托盘图标失败: %v", err)
 		atomic.StoreInt32(&m.readyState, 0)
-		systray.Quit()
+		m.quitSystrayInstance()
 		return
 	}
 
@@ -327,7 +593,7 @@ func (m *Manager) onTrayReady() {
 	if err != nil {
 		m.logError("创建托盘菜单失败: %v", err)
 		atomic.StoreInt32(&m.readyState, 0)
-		systray.Quit()
+		m.quitSystrayInstance()
 		return
 	}
 	m.menuItems = menuItems
@@ -348,6 +614,49 @@ func (m *Manager) onTrayReady() {
 
 	// 启动托盘健康监控（定期刷新图标以应对 Explorer 重启等）
 	go m.startIconHealthMonitor(instanceDone)
+
+	// 盯住注册后的一小段时间：通知区域若在此期间被重建，立刻补一次图标。
+	go m.watchNotifyAreaRebuild(instanceDone, notifyAreaWindow())
+}
+
+// watchNotifyAreaRebuild 在注册图标后监视通知区域是否被重建，重建后立即补加图标。
+//
+// systray 靠 Explorer 广播的 TaskbarCreated 自行重添，但图标加到一个随即被销毁的
+// 通知区域上、广播又早于我们建窗时，既收不到广播图标也已经丢了。此时只有句柄变化
+// 能反映出来，比等定期健康检查快得多。
+func (m *Manager) watchNotifyAreaRebuild(instanceDone <-chan struct{}, registeredAt uintptr) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.logError("通知区域监视协程发生panic: %v", r)
+		}
+	}()
+
+	if registeredAt == 0 {
+		return // 非 Windows，或注册时通知区域已消失（健康检查会兜住）
+	}
+
+	deadline := time.Now().Add(trayNotifyAreaWatchWindow)
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-instanceDone:
+			return
+		case <-m.done:
+			return
+		case <-ticker.C:
+			current := notifyAreaWindow()
+			if current != 0 && current != registeredAt {
+				m.logInfo("检测到任务栏通知区域已重建，重新添加托盘图标")
+				registeredAt = current
+				m.refreshTrayIcon()
+			}
+			if time.Now().After(deadline) {
+				return
+			}
+		}
+	}
 }
 
 // setupIcon 设置托盘图标
@@ -364,7 +673,7 @@ func (m *Manager) setupIcon() (err error) {
 
 	systray.SetIcon(m.iconData)
 	systray.SetTitle(appmeta.AppName)
-	systray.SetTooltip(appmeta.AppName + " - 运行中")
+	systray.SetTooltip(runningTooltip())
 	return nil
 }
 
@@ -378,21 +687,29 @@ func (m *Manager) createMenu() (items *MenuItems, err error) {
 
 	items = &MenuItems{}
 
-	items.Show = systray.AddMenuItem("显示主窗口", "显示控制器主窗口")
+	items.Show = systray.AddMenuItem(coremsg.T(coremsg.TrayMenuShow), coremsg.T(coremsg.TrayMenuShowTip))
 	systray.AddSeparator()
 
-	items.DeviceStatus = systray.AddMenuItem("设备状态", "查看设备连接状态")
+	items.DeviceStatus = systray.AddMenuItem(coremsg.T(coremsg.TrayMenuDeviceStatus), coremsg.T(coremsg.TrayMenuDeviceStatusTip))
 	items.DeviceStatus.Disable()
 
-	items.CPUTemperature = systray.AddMenuItem("CPU温度", "显示当前CPU温度")
+	items.CPUTemperature = systray.AddMenuItem(coremsg.T(coremsg.TrayMenuCPUTemp), coremsg.T(coremsg.TrayMenuCPUTempTip))
 	items.CPUTemperature.Disable()
 
-	items.GPUTemperature = systray.AddMenuItem("GPU温度", "显示当前GPU温度")
+	items.GPUTemperature = systray.AddMenuItem(coremsg.T(coremsg.TrayMenuGPUTemp), coremsg.T(coremsg.TrayMenuGPUTempTip))
 	items.GPUTemperature.Disable()
 
-	items.FanSpeed = systray.AddMenuItem("风扇转速", "显示当前风扇转速")
+	items.CPUPower = systray.AddMenuItem(coremsg.T(coremsg.TrayMenuCPUPower), coremsg.T(coremsg.TrayMenuCPUPowerTip))
+	items.CPUPower.Disable()
+	items.CPUPower.Hide()
+
+	items.GPUPower = systray.AddMenuItem(coremsg.T(coremsg.TrayMenuGPUPower), coremsg.T(coremsg.TrayMenuGPUPowerTip))
+	items.GPUPower.Disable()
+	items.GPUPower.Hide()
+
+	items.FanSpeed = systray.AddMenuItem(coremsg.T(coremsg.TrayMenuFanSpeed), coremsg.T(coremsg.TrayMenuFanSpeedTip))
 	items.FanSpeed.Disable()
-	items.CurveSelect = systray.AddMenuItem("选择温控曲线", "直接切换到指定温控曲线")
+	items.CurveSelect = systray.AddMenuItem(coremsg.T(coremsg.TrayMenuCurveSelect), coremsg.T(coremsg.TrayMenuCurveSelectTip))
 
 	if m.getCurveOptions != nil {
 		profiles, activeID := m.getCurveOptions()
@@ -405,12 +722,77 @@ func (m *Manager) createMenu() (items *MenuItems, err error) {
 	if m.getStatus != nil {
 		autoControlEnabled = m.getStatus().AutoControlState
 	}
-	items.AutoControl = systray.AddMenuItemCheckbox("智能变频", "启用/禁用智能变频", autoControlEnabled)
+	items.AutoControl = systray.AddMenuItemCheckbox(coremsg.T(coremsg.TrayMenuAutoControl), coremsg.T(coremsg.TrayMenuAutoControlTip), autoControlEnabled)
 
 	systray.AddSeparator()
-	items.Quit = systray.AddMenuItem("退出", "完全退出应用")
+	items.Quit = systray.AddMenuItem(coremsg.T(coremsg.TrayMenuQuit), coremsg.T(coremsg.TrayMenuQuitTip))
 
 	return items, nil
+}
+
+// RefreshLanguage 在界面语言切换后立即按新语言重写托盘文字（菜单项、提示、悬浮提示）。
+//
+// 只改已有菜单项的标题与提示，不重建菜单：systray 的菜单项创建后无法删除，
+// 重建会在每次切换语言时多出一整套隐藏项。托盘尚未就绪时无需处理，下次建菜单
+// 自然会用新语言；但要丢掉旧语言的悬浮提示缓存，免得图标刷新把它恢复回来。
+// 调用方不得持有核心的配置锁：这里会同步取一次状态。
+func (m *Manager) RefreshLanguage() {
+	if atomic.LoadInt32(&m.readyState) == 0 || atomic.LoadInt32(&m.initialized) == 0 || m.isDisabled() {
+		m.lastTooltip.Store("")
+		return
+	}
+
+	var status Status
+	hasStatus := m.getStatus != nil
+	if hasStatus {
+		status = m.getStatus()
+	}
+
+	m.enqueueUI("refresh-language", func() {
+		if m.menuItems == nil {
+			return
+		}
+		m.applyMenuTexts(m.menuItems)
+		if hasStatus {
+			m.renderStatus(status)
+		} else {
+			m.setTooltip(runningTooltip())
+		}
+	})
+}
+
+// applyMenuTexts 按当前语言重写不随状态变化的菜单文字。随状态变化的标题由 renderStatus 覆盖。
+// 只能在 UI 队列中调用。
+func (m *Manager) applyMenuTexts(items *MenuItems) {
+	setText := func(item *systray.MenuItem, title, tooltip coremsg.Key) {
+		if item == nil {
+			return
+		}
+		item.SetTitle(coremsg.T(title))
+		item.SetTooltip(coremsg.T(tooltip))
+	}
+	setText(items.Show, coremsg.TrayMenuShow, coremsg.TrayMenuShowTip)
+	setText(items.DeviceStatus, coremsg.TrayMenuDeviceStatus, coremsg.TrayMenuDeviceStatusTip)
+	setText(items.CPUTemperature, coremsg.TrayMenuCPUTemp, coremsg.TrayMenuCPUTempTip)
+	setText(items.GPUTemperature, coremsg.TrayMenuGPUTemp, coremsg.TrayMenuGPUTempTip)
+	setText(items.CPUPower, coremsg.TrayMenuCPUPower, coremsg.TrayMenuCPUPowerTip)
+	setText(items.GPUPower, coremsg.TrayMenuGPUPower, coremsg.TrayMenuGPUPowerTip)
+	setText(items.FanSpeed, coremsg.TrayMenuFanSpeed, coremsg.TrayMenuFanSpeedTip)
+	setText(items.CurveSelect, coremsg.TrayMenuCurveSelect, coremsg.TrayMenuCurveSelectTip)
+	setText(items.AutoControl, coremsg.TrayMenuAutoControl, coremsg.TrayMenuAutoControlTip)
+	setText(items.Quit, coremsg.TrayMenuQuit, coremsg.TrayMenuQuitTip)
+
+	for id, item := range m.curveMenuItems {
+		if item == nil {
+			continue
+		}
+		if id == "__empty__" {
+			item.SetTitle(coremsg.T(coremsg.TrayMenuCurveEmpty))
+			continue
+		}
+		// 曲线项标题是用户起的方案名，不翻译，只更新提示。
+		item.SetTooltip(coremsg.T(coremsg.TrayMenuCurveItemTip))
+	}
 }
 
 // handleMenuEvents 处理托盘菜单事件
@@ -527,62 +909,7 @@ func (m *Manager) updateMenuStatus(instanceDone <-chan struct{}) {
 				continue
 			}
 			if m.enqueueUI("update-menu-status", func() {
-				if m.menuItems == nil {
-					return
-				}
-
-				if status.Connected {
-					m.menuItems.DeviceStatus.SetTitle("设备状态: 已连接")
-				} else {
-					m.menuItems.DeviceStatus.SetTitle("设备状态: 未连接")
-				}
-
-				if status.CPUTemp > 0 {
-					m.menuItems.CPUTemperature.SetTitle(fmt.Sprintf("CPU温度: %d°C", status.CPUTemp))
-				} else {
-					m.menuItems.CPUTemperature.SetTitle("CPU温度: 无数据")
-				}
-
-				if status.GPUTemp > 0 {
-					m.menuItems.GPUTemperature.SetTitle(fmt.Sprintf("GPU温度: %d°C", status.GPUTemp))
-				} else {
-					m.menuItems.GPUTemperature.SetTitle("GPU温度: 无数据")
-				}
-
-				if status.CurrentRPM > 0 {
-					m.menuItems.FanSpeed.SetTitle(fmt.Sprintf("风扇转速: %d RPM", status.CurrentRPM))
-				} else {
-					m.menuItems.FanSpeed.SetTitle("风扇转速: 无数据")
-				}
-
-				if m.menuItems.CurveSelect != nil {
-					m.ensureCurveMenuItems(m.menuItems.CurveSelect, status.CurveProfiles)
-					m.updateCurveMenuSelection(status.ActiveCurveProfileID)
-				}
-
-				if status.AutoControlState {
-					m.menuItems.AutoControl.Check()
-				} else {
-					m.menuItems.AutoControl.Uncheck()
-				}
-
-				if status.Connected {
-					if status.AutoControlState {
-						tooltipText := fmt.Sprintf("%s - 智能变频中\nCPU: %d°C GPU: %d°C", appmeta.AppName, status.CPUTemp, status.GPUTemp)
-						if status.CurrentRPM > 0 {
-							tooltipText += fmt.Sprintf("\n风扇: %d RPM", status.CurrentRPM)
-						}
-						systray.SetTooltip(tooltipText)
-					} else {
-						tooltipText := appmeta.AppName + " - 手动模式"
-						if status.CurrentRPM > 0 {
-							tooltipText += fmt.Sprintf("\n风扇: %d RPM", status.CurrentRPM)
-						}
-						systray.SetTooltip(tooltipText)
-					}
-				} else {
-					systray.SetTooltip(appmeta.AppName + " - 设备未连接")
-				}
+				m.renderStatus(status)
 			}) {
 				previousStatus = status
 				hasPreviousStatus = true
@@ -593,6 +920,70 @@ func (m *Manager) updateMenuStatus(instanceDone <-chan struct{}) {
 			return
 		}
 	}
+}
+
+// renderStatus 按状态与当前语言重写菜单读数和悬浮提示。只能在 UI 队列中调用。
+func (m *Manager) renderStatus(status Status) {
+	if m.menuItems == nil {
+		return
+	}
+
+	if status.Connected {
+		m.menuItems.DeviceStatus.SetTitle(coremsg.T(coremsg.TrayMenuDeviceConnected))
+	} else {
+		m.menuItems.DeviceStatus.SetTitle(coremsg.T(coremsg.TrayMenuDeviceDisconnected))
+	}
+
+	if status.CPUTemp > 0 {
+		m.menuItems.CPUTemperature.SetTitle(coremsg.Tf(coremsg.TrayMenuCPUTempValue, status.CPUTemp))
+	} else {
+		m.menuItems.CPUTemperature.SetTitle(coremsg.T(coremsg.TrayMenuCPUTempNoData))
+	}
+
+	if status.GPUMonitoringDisabled {
+		m.menuItems.GPUTemperature.Hide()
+	} else {
+		m.menuItems.GPUTemperature.Show()
+		if status.GPUTemp > 0 {
+			m.menuItems.GPUTemperature.SetTitle(coremsg.Tf(coremsg.TrayMenuGPUTempValue, status.GPUTemp))
+		} else {
+			m.menuItems.GPUTemperature.SetTitle(coremsg.T(coremsg.TrayMenuGPUTempNoData))
+		}
+	}
+
+	// 功耗要 PawnIO 加上 CPU/GPU 本身支持才读得到，不少机型没有。
+	// 读不到就整行隐藏，而不是摆一个会误导人的 0 W。
+	if status.CPUPower > 0 {
+		m.menuItems.CPUPower.SetTitle(coremsg.Tf(coremsg.TrayMenuCPUPowerValue, status.CPUPower))
+		m.menuItems.CPUPower.Show()
+	} else {
+		m.menuItems.CPUPower.Hide()
+	}
+	if status.GPUPower > 0 && !status.GPUMonitoringDisabled {
+		m.menuItems.GPUPower.SetTitle(coremsg.Tf(coremsg.TrayMenuGPUPowerValue, status.GPUPower))
+		m.menuItems.GPUPower.Show()
+	} else {
+		m.menuItems.GPUPower.Hide()
+	}
+
+	if status.CurrentRPM > 0 {
+		m.menuItems.FanSpeed.SetTitle(coremsg.Tf(coremsg.TrayMenuFanSpeedValue, status.CurrentRPM))
+	} else {
+		m.menuItems.FanSpeed.SetTitle(coremsg.T(coremsg.TrayMenuFanSpeedNoData))
+	}
+
+	if m.menuItems.CurveSelect != nil {
+		m.ensureCurveMenuItems(m.menuItems.CurveSelect, status.CurveProfiles)
+		m.updateCurveMenuSelection(status.ActiveCurveProfileID)
+	}
+
+	if status.AutoControlState {
+		m.menuItems.AutoControl.Check()
+	} else {
+		m.menuItems.AutoControl.Uncheck()
+	}
+
+	m.setTooltip(statusTooltip(status))
 }
 
 // onTrayExit 托盘退出时的回调
@@ -614,9 +1005,10 @@ func (m *Manager) startIconHealthMonitor(instanceDone <-chan struct{}) {
 		}
 	}()
 
-	// 每30秒刷新一次托盘图标，更及时地恢复 Explorer 重启后的图标
-	ticker := time.NewTicker(30 * time.Second)
+	// 通知区域窗口句柄变化说明 Explorer 重建过，立刻补加图标；否则只按兜底间隔重设。
+	ticker := time.NewTicker(trayIconCheckInterval)
 	defer ticker.Stop()
+	notifyArea := notifyAreaWindow()
 
 	for {
 		select {
@@ -624,7 +1016,17 @@ func (m *Manager) startIconHealthMonitor(instanceDone <-chan struct{}) {
 			if atomic.LoadInt32(&m.readyState) == 0 || atomic.LoadInt32(&m.initialized) == 0 {
 				continue // 不退出，等待恢复
 			}
-			m.refreshTrayIcon()
+			current := notifyAreaWindow()
+			rebuilt := current != 0 && current != notifyArea
+			if current != 0 {
+				notifyArea = current
+			}
+			if rebuilt {
+				m.logInfo("检测到任务栏通知区域已重建，重新添加托盘图标")
+				m.refreshTrayIcon()
+			} else if time.Since(time.Unix(m.lastIconRefresh.Load(), 0)) >= trayIconFallbackRefresh {
+				m.refreshTrayIcon()
+			}
 		case <-instanceDone:
 			return
 		case <-m.done:
@@ -650,7 +1052,7 @@ func (m *Manager) refreshTrayIcon() {
 		}
 
 		systray.SetIcon(m.iconData)
-		systray.SetTooltip(appmeta.AppName + " - 运行中")
+		systray.SetTooltip(m.currentTooltip())
 
 		m.consecutiveFails.Store(0)
 		m.lastIconRefresh.Store(time.Now().Unix())
@@ -738,14 +1140,7 @@ func (m *Manager) Quit() {
 	}
 	m.mutex.Unlock()
 
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				m.logDebug("退出托盘时发生错误（可忽略）: %v", r)
-			}
-		}()
-		systray.Quit()
-	}()
+	m.quitSystrayInstance()
 }
 
 // RefreshIcon 主动刷新托盘图标。
@@ -753,7 +1148,7 @@ func (m *Manager) Quit() {
 // 主要用于系统从休眠/睡眠唤醒、或 Explorer 重启后，及时恢复通知区域图标，
 // 避免出现图标丢失或显示异常。仅在托盘就绪时生效。
 func (m *Manager) RefreshIcon() {
-	if atomic.LoadInt32(&m.readyState) == 0 || atomic.LoadInt32(&m.initialized) == 0 {
+	if atomic.LoadInt32(&m.readyState) == 0 || atomic.LoadInt32(&m.initialized) == 0 || m.isDisabled() {
 		return
 	}
 	m.refreshTrayIcon()
@@ -767,8 +1162,8 @@ func (m *Manager) CheckHealth() {
 		}
 	}()
 
-	// 如果托盘未初始化，无需检查
-	if atomic.LoadInt32(&m.initialized) == 0 {
+	// 如果托盘未初始化或已被用户关闭，无需检查
+	if atomic.LoadInt32(&m.initialized) == 0 || m.isDisabled() {
 		return
 	}
 
@@ -778,9 +1173,10 @@ func (m *Manager) CheckHealth() {
 	}
 	m.readyFalseSince.Store(0)
 
-	// 检查图标是否长时间未刷新
+	// 检查图标是否长时间未刷新：健康监控本该按 trayIconFallbackRefresh 重设，
+	// 再超出一个检查周期仍没刷新，说明监控协程卡住或刷新一直没成功。
 	lastRefresh := m.lastIconRefresh.Load()
-	if lastRefresh > 0 && time.Now().Unix()-lastRefresh > 90 {
+	if lastRefresh > 0 && time.Since(time.Unix(lastRefresh, 0)) > trayIconFallbackRefresh+2*trayIconCheckInterval {
 		m.logInfo("检测到托盘图标长时间未刷新，尝试刷新")
 		m.refreshTrayIcon()
 	}
@@ -835,32 +1231,25 @@ func (m *Manager) requestTrayRestart(reason string) {
 	m.logError("系统托盘状态异常，准备重建: %s", reason)
 	atomic.StoreInt32(&m.readyState, 0)
 
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				m.logDebug("请求重建系统托盘时发生错误（可忽略）: %v", r)
-			}
-		}()
-		systray.Quit()
-	}()
+	go m.quitSystrayInstance()
 }
 
 // 日志辅助方法
 func (m *Manager) logInfo(format string, v ...any) {
 	if m.logger != nil {
-		m.logger.Info(format, v...)
+		logger.Wrapped(m.logger).Info(format, v...)
 	}
 }
 
 func (m *Manager) logError(format string, v ...any) {
 	if m.logger != nil {
-		m.logger.Error(format, v...)
+		logger.Wrapped(m.logger).Error(format, v...)
 	}
 }
 
 func (m *Manager) logDebug(format string, v ...any) {
 	if m.logger != nil {
-		m.logger.Debug(format, v...)
+		logger.Wrapped(m.logger).Debug(format, v...)
 	}
 }
 
@@ -871,7 +1260,7 @@ func (m *Manager) ensureCurveMenuItems(parent *systray.MenuItem, options []Curve
 
 	if len(options) == 0 {
 		if len(m.curveMenuItems) == 0 {
-			emptyItem := parent.AddSubMenuItem("暂无可用曲线", "")
+			emptyItem := parent.AddSubMenuItem(coremsg.T(coremsg.TrayMenuCurveEmpty), "")
 			emptyItem.Disable()
 			m.curveMenuItems["__empty__"] = emptyItem
 		}
@@ -909,7 +1298,7 @@ func (m *Manager) ensureCurveMenuItems(parent *systray.MenuItem, options []Curve
 			continue
 		}
 
-		item := parent.AddSubMenuItemCheckbox(option.Name, "切换温控曲线", false)
+		item := parent.AddSubMenuItemCheckbox(option.Name, coremsg.T(coremsg.TrayMenuCurveItemTip), false)
 		m.curveMenuItems[option.ID] = item
 
 		profileID := option.ID

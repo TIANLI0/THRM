@@ -9,13 +9,30 @@ import (
 )
 
 const (
+	// 默认 HOGP 报告长度；Linux USB 的已知无编号描述符由 hidReportFormat 覆盖。
 	hidControlReportLen = 25
-	hidLightReportLen   = 65
-	maxDebugFrames      = 100
+
+	// hidLightReportLen 必须与控制命令一致。
+	//
+	// 固件的 BLE HID 分支（0x2A4D 特征）只接受恰好 24 字节的写入，长度不符直接
+	// 回 ATT 0x0D：`li a5,24; bne a4,a5 -> li s0,13`。而 hidapi 在 Windows 上只把
+	// 偏小的缓冲区补齐到设备声明的报告长度，偏大的会原样交给 WriteFile 由系统拒绝。
+	// 原来的 65 是照着 USB 抓包写的，蓝牙连接下会让整组灯效命令（0x41/0x43/0x44/
+	// 0x46/0x47）全部发不出去。0x47 是最长的灯效帧，算上校验和也只有 16 字节。
+	hidLightReportLen = hidControlReportLen
+
+	maxDebugFrames = 100
 )
 
 func DebugCommandPresets() []types.DeviceDebugCommandPreset {
 	return []types.DeviceDebugCommandPreset{
+		{Name: "Read firmware version", CommandHex: "01", Description: "0x01, query the four-component firmware version"},
+		{Name: "Read initialization state", CommandHex: "02", Description: "0x02, query firmware initialization state"},
+		{Name: "Read device identifier", CommandHex: "04", Description: "0x04, query the six-byte factory device identifier"},
+		{Name: "Read controller capability", CommandHex: "07", Description: "0x07, query controller capability tier 1/2/3"},
+		{Name: "Read runtime profile", CommandHex: "09", Description: "0x09, query the raw persisted runtime profile byte"},
+		{Name: "Read identity block", CommandHex: "0B", Description: "0x0B, query the firmware identity marker and device identifier"},
+		{Name: "Read RPM state", CommandHex: "22", Description: "0x22, query measured and target RPM"},
 		{Name: "Read gear RPM table", CommandHex: "27", Description: "0x27, query saved gear RPM profile table"},
 		{Name: "Read work status", CommandHex: "25", Description: "0x25, query current work mode and gear state"},
 		{Name: "Read RGB status", CommandHex: "45", Description: "0x45, query RGB/dynamic status"},
@@ -24,9 +41,7 @@ func DebugCommandPresets() []types.DeviceDebugCommandPreset {
 
 func (m *Manager) writeHIDFrameLocked(cmd byte, payload []byte, reportLen int) error {
 	frame := deviceproto.BuildFrame(cmd, payload...)
-	report := deviceproto.BuildReport(frame, reportLen)
-	m.recordDebugFrame("tx", types.DeviceTypeHID, report)
-	_, err := m.device.Write(report)
+	_, err := m.writeHIDReportLocked(frame, reportLen)
 	return err
 }
 
@@ -58,6 +73,9 @@ func (m *Manager) recordDebugFrame(direction, transport string, raw []byte) uint
 		debugFrame.ChecksumOK = frameInfo.ChecksumOK
 		debugFrame.Description = deviceproto.CommandDescription(frameInfo.Command)
 		decoded := deviceproto.DecodeFrame(frameInfo)
+		if direction == "tx" {
+			decoded = deviceproto.DecodeRequest(frameInfo)
+		}
 		debugFrame.Decoded = decoded.Summary
 		debugFrame.Parsed = decoded
 	} else {
@@ -98,6 +116,27 @@ func (m *Manager) GetDebugFrames() []types.DeviceDebugFrame {
 	return frames
 }
 
+// debugFrameMutatesDevice 报告调试帧是否会改写设备状态，即固件以 ACK 应答的那些设置命令。
+func debugFrameMutatesDevice(frame []byte) bool {
+	parsed, ok := deviceproto.ParseFrame(frame)
+	if !ok {
+		return true
+	}
+	switch parsed.Command {
+	case deviceproto.CmdInitializeController, deviceproto.CmdClearInitializationLatch,
+		deviceproto.CmdFactoryReinitialize, deviceproto.CmdSetFixedGear,
+		deviceproto.CmdSetRuntimeProfile, deviceproto.CmdSetPowerOnStart,
+		deviceproto.CmdSetSmartStartStop, deviceproto.CmdSetRealtimeRPM,
+		deviceproto.CmdEnterRealtimeRPM, deviceproto.CmdExitRealtimeRPM,
+		deviceproto.CmdSetGearRPM, deviceproto.CmdRGBUploadInit,
+		deviceproto.CmdRGBChunkWrite, deviceproto.CmdRGBCommit,
+		deviceproto.CmdRGBDynamicParam, deviceproto.CmdRGBEnable,
+		deviceproto.CmdRGBFrameWrite, deviceproto.CmdGearLight:
+		return true
+	}
+	return false
+}
+
 func (m *Manager) SendDebugCommand(input string, waitMs int) (types.DeviceDebugCommandResult, error) {
 	if waitMs < 0 {
 		waitMs = 0
@@ -123,9 +162,15 @@ func (m *Manager) SendDebugCommand(input string, waitMs int) (types.DeviceDebugC
 		m.mutex.Unlock()
 		return types.DeviceDebugCommandResult{}, fmt.Errorf("device is not connected")
 	}
-	report := deviceproto.BuildReport(frame, hidControlReportLen)
-	m.recordDebugFrame("tx", types.DeviceTypeHID, report)
-	_, err = m.device.Write(report)
+	report, err := m.writeHIDReportLocked(frame, hidControlReportLen)
+	if err == nil && debugFrameMutatesDevice(frame) {
+		// 调试命令绕过了正常的设置路径，设备状态可能已和"减少闪存擦写"用的缓存不一致
+		// （例如 06 恢复出厂挡位转速、46 00 关灯），之后的正常写入会被当成重复而跳过。
+		// 与固件维护命令一样，清空缓存让下一次写入完整下发。
+		m.resetRealtimeControlStateLocked()
+		m.resetLightStateCacheLocked()
+		m.resetGearRPMCacheLocked()
+	}
 	m.mutex.Unlock()
 	if err != nil {
 		return types.DeviceDebugCommandResult{}, err
@@ -167,6 +212,9 @@ func (b *BLEManager) recordDebugFrame(direction, transport string, raw []byte) u
 		debugFrame.ChecksumOK = frameInfo.ChecksumOK
 		debugFrame.Description = deviceproto.CommandDescription(frameInfo.Command)
 		decoded := deviceproto.DecodeFrame(frameInfo)
+		if direction == "tx" {
+			decoded = deviceproto.DecodeRequest(frameInfo)
+		}
 		debugFrame.Decoded = decoded.Summary
 		debugFrame.Parsed = decoded
 	} else {

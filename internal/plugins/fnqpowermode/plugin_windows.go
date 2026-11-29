@@ -22,11 +22,12 @@ type Plugin struct {
 	}
 	onModeChange func(PowerModeState)
 
-	mutex   sync.Mutex
-	cancel  context.CancelFunc
-	cmd     *exec.Cmd
-	running bool
-	lastErr string
+	mutex  sync.Mutex
+	cancel context.CancelFunc
+	// generation 每次 Start 递增，run 退出时只清理自己这一代的状态。
+	generation uint64
+	running    bool
+	lastErr    string
 }
 
 func New(options Options) *Plugin {
@@ -61,11 +62,12 @@ func (p *Plugin) Start(ctx context.Context) error {
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
+	p.generation++
 	p.cancel = cancel
 	p.running = true
 	p.lastErr = ""
 
-	go p.run(runCtx)
+	go p.run(runCtx, p.generation)
 	return nil
 }
 
@@ -76,14 +78,12 @@ func (p *Plugin) Stop() error {
 	if !p.running {
 		return nil
 	}
+	// 进程由 exec.CommandContext 在 ctx 取消时杀掉。这里不能再直接读 cmd.Process：
+	// 它由 run 协程里的 cmd.Start 在锁外写入。
 	if p.cancel != nil {
 		p.cancel()
 	}
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
-	}
 	p.running = false
-	p.cmd = nil
 	p.cancel = nil
 	return nil
 }
@@ -100,11 +100,14 @@ func (p *Plugin) Status() plugins.Status {
 	}
 }
 
-func (p *Plugin) run(ctx context.Context) {
+func (p *Plugin) run(ctx context.Context, generation uint64) {
 	defer func() {
 		p.mutex.Lock()
-		p.running = false
-		p.cmd = nil
+		// 快速 Stop→Start 时旧实例晚于新实例退出，不能把新实例标成未运行：
+		// 那样 Stop 会直接返回，新的 PowerShell 监听进程就泄漏了。
+		if p.generation == generation {
+			p.running = false
+		}
 		p.mutex.Unlock()
 	}()
 
@@ -121,16 +124,19 @@ func (p *Plugin) run(ctx context.Context) {
 		return
 	}
 
-	p.mutex.Lock()
-	p.cmd = cmd
-	p.mutex.Unlock()
-
 	if err := cmd.Start(); err != nil {
-		p.setLastError(err)
+		// 已被 Stop 取消时的失败不算插件错误，也不能写进紧接着启动的新实例状态里。
+		if ctx.Err() == nil {
+			p.setLastError(err)
+		}
 		return
 	}
 
-	go p.scanErrors(stderr)
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		p.scanErrors(stderr)
+	}()
 
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 4096), 1024*1024)
@@ -141,6 +147,9 @@ func (p *Plugin) run(ctx context.Context) {
 		p.setLastError(err)
 	}
 
+	// Wait 会关闭管道，必须等 stderr 读完，否则读协程会把 "file already closed"
+	// 记成插件错误。
+	<-stderrDone
 	if err := cmd.Wait(); err != nil && ctx.Err() == nil {
 		p.setLastError(err)
 	}
@@ -205,10 +214,18 @@ func (p *Plugin) setLastError(err error) {
 const powerShellListenerScript = `
 $ErrorActionPreference = 'Stop'
 
-$pollIntervalSeconds = 2
+# When the WMI event registration succeeds, polling is only a safety net: real
+# mode changes arrive through the event immediately. Stretch it to 30s and keep
+# the 2s cadence only when the event is unavailable and polling is the sole
+# source. Every wake-up of this long-lived PowerShell host costs a WMI round
+# trip, which is pure background CPU on an otherwise idle machine.
+$pollIntervalWithEvents = 30
+$pollIntervalPollingOnly = 2
+$pollIntervalSeconds = $pollIntervalPollingOnly
 $lastRaw = $null
 $nextPollAt = [DateTime]::UtcNow
 $eventRegistered = $false
+$gameZone = $null
 
 function Get-ModeName([int]$mapped) {
     switch ($mapped) {
@@ -221,13 +238,33 @@ function Get-ModeName([int]$mapped) {
     }
 }
 
-function Read-SmartFanModeRaw() {
+# Cache the LENOVO_GAMEZONE_DATA instance: the class holds a single instance
+# that stays valid for the lifetime of this process. The previous version
+# re-enumerated the whole class on every poll, paying an extra cross-process
+# WMI round trip each time.
+function Get-GameZone() {
+    if ($null -ne $script:gameZone) {
+        return $script:gameZone
+    }
+
     $data = Get-WmiObject -Namespace 'root\WMI' -Class 'LENOVO_GAMEZONE_DATA' -ErrorAction Stop | Select-Object -First 1
     if ($null -eq $data) {
         throw 'LENOVO_GAMEZONE_DATA not found'
     }
+    $script:gameZone = $data
+    return $data
+}
 
-    $result = $data.GetSmartFanMode()
+function Read-SmartFanModeRaw() {
+    try {
+        $result = (Get-GameZone).GetSmartFanMode()
+    } catch {
+        # The cached instance went stale (WMI service restart, resume from
+        # sleep). Drop it, re-acquire once, and let a second failure propagate.
+        $script:gameZone = $null
+        $result = (Get-GameZone).GetSmartFanMode()
+    }
+
     if ($null -eq $result -or $null -eq $result.Data) {
         throw 'GetSmartFanMode returned empty data'
     }
@@ -270,6 +307,7 @@ $sourceIdentifier = "BS2PRO.LenovoLegionFnQ.$PID"
 try {
     Register-WmiEvent -Namespace 'root\WMI' -Query 'SELECT * FROM LENOVO_GAMEZONE_SMART_FAN_MODE_EVENT' -SourceIdentifier $sourceIdentifier | Out-Null
     $eventRegistered = $true
+    $pollIntervalSeconds = $pollIntervalWithEvents
 } catch {
     Emit-Error ("LENOVO_GAMEZONE_SMART_FAN_MODE_EVENT registration failed: " + $_.Exception.Message)
 }
@@ -277,7 +315,10 @@ try {
 try {
     while ($true) {
         if ($eventRegistered) {
-            $event = Wait-Event -SourceIdentifier $sourceIdentifier -Timeout 1
+            # The timeout only controls how often the fallback poll deadline is
+            # checked; a mode change still wakes this immediately through the
+            # event. Widening it to 5s cuts idle wake-ups fivefold.
+            $event = Wait-Event -SourceIdentifier $sourceIdentifier -Timeout 5
             if ($null -ne $event) {
                 try {
                     $raw = [int]$event.SourceEventArgs.NewEvent.Properties['mode'].Value

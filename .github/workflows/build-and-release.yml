@@ -5,6 +5,13 @@ on:
     paths-ignore:
       - 'ota/**'
       - '**/*.md'
+      - 'nix/**'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'website/**'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
   push:
     branches:
       - main
@@ -15,6 +22,13 @@ on:
     paths-ignore:
       - 'ota/**'
       - '**/*.md'
+      - 'nix/**'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'website/**'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/pull_request_template.md'
   workflow_dispatch:
     inputs:
       prerelease_tag:
@@ -27,14 +41,24 @@ on:
         default: true
         type: boolean
 
+# PR: a new push cancels the PR's previous, now-outdated run.
+# push / tag / manual runs: every run gets its own group (run_id), so none is ever cancelled or
+# left pending behind another; a shared group would cancel queued runs even with
+# cancel-in-progress: false, which would drop branch artifacts or releases.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   prepare-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
       should_build: ${{ steps.plan.outputs.should_build }}
       should_publish_release: ${{ steps.plan.outputs.should_publish_release }}
+      should_sign: ${{ steps.plan.outputs.should_sign }}
       release_type: ${{ steps.plan.outputs.release_type }}
       is_prerelease: ${{ steps.plan.outputs.is_prerelease }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
@@ -49,8 +73,9 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
+          # Needs tags and history: latest_stable_tag and has_effective_changes below.
           fetch-depth: 0
 
       - name: Determine release plan
@@ -65,6 +90,7 @@ jobs:
           {
             echo "should_build=false"
             echo "should_publish_release=false"
+            echo "should_sign=false"
             echo "release_type=none"
             echo "is_prerelease=false"
             echo "release_tag="
@@ -78,20 +104,26 @@ jobs:
             echo "previous_stable_tag="
           } >> "$GITHUB_OUTPUT"
 
+          # Keep in sync with on.*.paths-ignore above.
           has_effective_changes() {
             local sha="$1"
-            if git show --pretty="" --name-only "$sha" | grep -Ev '^(ota/|.*\.md$)' | grep -q .; then
+            if git show --pretty="" --name-only "$sha" \
+              | grep -Ev '^(ota/|website/|docs/|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$|.*\.md$)' \
+              | grep -q .; then
               return 0
             fi
 
             return 1
           }
 
+          should_publish=false
+
           # Latest formal-release tag (v*/V*) reachable from the built commit.
           # The preview compares this tag -> the current commit ("all changes since the last formal release").
           latest_stable_tag=$(git tag --list 'v*' 'V*' --sort=-v:refname --merged "${GITHUB_SHA}" | head -n1 || true)
 
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${MANUAL_PUBLISH}" == "true" ]]; then
+            should_publish=true
             today=$(TZ=Asia/Shanghai date +%Y%m%d)
             release_tag="${MANUAL_PRERELEASE_TAG:-nightly-$today}"
 
@@ -111,9 +143,49 @@ jobs:
               echo "previous_stable_tag=$latest_stable_tag"
             } >> "$GITHUB_OUTPUT"
           elif [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
-            if has_effective_changes "${GITHUB_SHA}"; then
-              normalized_tag="${GITHUB_REF_NAME#v}"
-              normalized_tag="${normalized_tag#V}"
+            # A pushed v* tag is an explicit request to release, so it always builds and
+            # publishes. paths-ignore does not apply to tag pushes; this job used to skip
+            # tags whose commit only touched ignored paths, which silently left a tag with
+            # no release. Now that case only gets a notice.
+            if ! has_effective_changes "${GITHUB_SHA}"; then
+              echo "::notice::The tagged commit only touches docs/website/ota paths; publishing ${GITHUB_REF_NAME} anyway."
+            fi
+            should_publish=true
+
+            normalized_tag="${GITHUB_REF_NAME#v}"
+            normalized_tag="${normalized_tag#V}"
+            normalized_tag_lc="${normalized_tag,,}"
+
+            # A test tag must never look like a stable release. It creates a GitHub
+            # pre-release and the final notes add an explicit test notice.
+            if [[ "$normalized_tag_lc" == *-test* ]]; then
+              {
+                echo "should_build=true"
+                echo "should_publish_release=true"
+                echo "release_type=prerelease"
+                echo "is_prerelease=true"
+                echo "release_tag=${GITHUB_REF_NAME}"
+                echo "release_name=Test pre-release ${GITHUB_REF_NAME}"
+                echo "release_label=Test pre-release"
+                echo "release_guidance=This is a test pre-release for validating the release pipeline. State clearly that it is not a production release. Do not describe it as stable."
+                echo "build_version=$normalized_tag"
+              } >> "$GITHUB_OUTPUT"
+            else
+              # build/config.yml info.version is the single source of the version: it goes
+              # into the exe resources, the installer and the Linux packages. A release tag
+              # that disagrees with it would ship binaries reporting a different version, so
+              # refuse to publish. A suffixed tag (v3.9.0-rc1) must match on its x.y.z part.
+              config_version=$(sed -nE 's/^[[:space:]]+version:[[:space:]]*"?([^"#[:space:]]+)"?.*/\1/p' build/config.yml | head -n1)
+              if [[ -z "$config_version" ]]; then
+                echo "::error file=build/config.yml::Could not parse info.version from build/config.yml"
+                exit 1
+              fi
+              if [[ "${normalized_tag%%-*}" != "$config_version" ]]; then
+                echo "::error file=build/config.yml::Tag ${GITHUB_REF_NAME} does not match build/config.yml info.version ${config_version}. Bump info.version in the tagged commit (or fix the tag), then re-tag."
+                exit 1
+              fi
+              echo "Tag ${GITHUB_REF_NAME} matches build/config.yml info.version ${config_version}"
+
               {
                 echo "should_build=true"
                 echo "should_publish_release=true"
@@ -130,21 +202,37 @@ jobs:
             echo "should_build=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build-windows:
-    needs: prepare-release
-    if: needs.prepare-release.outputs.should_build == 'true'
-    runs-on: windows-latest
+          # Sign exactly what gets published (tag releases and manual preview releases) with
+          # the Certum certificate (TIANLI0/codesign); PR and branch artifacts stay unsigned
+          # development builds.
+          if [[ "$should_publish" == "true" ]]; then
+            echo "should_sign=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Quality gate. Independent of prepare-release so it runs on every PR and push in
+  # parallel with the builds; publish-release waits for it.
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -152,40 +240,143 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.3.14'
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libgtk-4-dev libwebkitgtk-6.0-dev \
+            libhidapi-dev libudev-dev
+
+      - name: Install Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Cache frontend dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            frontend/node_modules
+            ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('frontend/package.json', 'frontend/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: bun install --frozen-lockfile
+
+      # main.go embeds all:frontend/dist, so the Go packages only type-check when the
+      # directory has a file in it. vet/test/bindings do not need the real UI build.
+      - name: Stub frontend/dist for go:embed
+        run: |
+          mkdir -p frontend/dist
+          [ -n "$(ls -A frontend/dist)" ] || echo 'ci placeholder' > frontend/dist/.ci-placeholder
+
+      - name: gofmt
+        run: |
+          # .gitattributes checks *.go out with LF everywhere, so this is OS-independent.
+          unformatted=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files are not gofmt-formatted (run gofmt -w):"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        # -short skips the hardware tests (real BLE/HID devices) that cannot run on CI.
+        run: go test -short ./...
+
+      - name: Wails bindings are up to date
+        run: |
+          wails3 generate bindings -clean=true -d frontend/bindings -silent . ./internal/guiapp
+          # status (not diff) also catches newly generated and deleted files.
+          if [ -n "$(git status --porcelain -- frontend/bindings)" ]; then
+            echo "::error::frontend/bindings is stale. Run 'wails3 task bindings' and commit the result."
+            git status --porcelain -- frontend/bindings
+            git diff -- frontend/bindings | head -n 200
+            exit 1
+          fi
+
+      - name: TypeScript typecheck
+        working-directory: frontend
+        run: bun run typecheck
+
+  build-windows:
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    # Signing runs (should_sign) use the "codesign" environment: it holds the Certum credentials
+    # (secrets CERTUM_EMAIL, CERTUM_OTPAUTH, variable CERTUM_THUMBPRINT) and admits only main and
+    # v*/V* tags. Other runs use no environment and never see the credentials.
+    environment: ${{ needs.prepare-release.outputs.should_sign == 'true' && 'codesign' || '' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # The build reads the version from build/config.yml / THRM_BUILD_VERSION and
+          # builds Go with -buildvcs=false, so no history or tags are needed here.
+          fetch-depth: 1
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.14'
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
 
       - name: Install Wails CLI and go-winres
         shell: pwsh
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@latest
-          go install github.com/tc-hib/go-winres@latest
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          go install github.com/tc-hib/go-winres@v0.3.3
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE 'go\bin')
 
-      - name: Ensure NSIS
-        shell: pwsh
-        run: |
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            choco install nsis -y --no-progress
-          }
-          $nsisPath = 'C:\Program Files (x86)\NSIS'
-          if (Test-Path $nsisPath) {
-            Add-Content -Path $env:GITHUB_PATH -Value $nsisPath
-          }
+      # fluentsetup CLI + installer runtime (verified download of the pinned release), on PATH for the
+      # Taskfile package task and the re-packaging after signing.
+      - uses: TIANLI0/FluentSetup@latest
 
       - name: Cache frontend dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             frontend/node_modules
             C:\Users\runneradmin\.bun\install\cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('frontend/package.json', 'frontend/bun.lock', 'frontend/package-lock.json') }}
+          key: ${{ runner.os }}-bun-${{ hashFiles('frontend/package.json', 'frontend/bun.lock') }}
           restore-keys: |
             ${{ runner.os }}-bun-
+
+      # TempBridge restores from NuGet twice per build (TempBridge and the pinned
+      # LibreHardwareMonitorLib). build_bridge.bat pins the LHM commit, so hashing it
+      # together with the project files tracks every dependency change.
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('bridge/TempBridge/*.csproj', 'build_bridge.bat') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
 
       - name: Build TempBridge
         shell: cmd
@@ -196,6 +387,54 @@ jobs:
         env:
           THRM_BUILD_VERSION: ${{ needs.prepare-release.outputs.build_version }}
         run: build.bat
+
+      # Sign only release-shaped builds (should_sign, decided by prepare-release); pull requests
+      # and ordinary branch artifacts remain unsigned development artifacts. Signed in only after
+      # the build, so no build tool runs with the signing session open. The three own executables
+      # are signed first, then the installer is rebuilt from them; FluentSetup signs the installer
+      # and the uninstall.exe it installs. LibreHardwareMonitorLib.dll, the NuGet libraries and the
+      # vendor-signed PawnIO_setup.exe are third-party and stay as they are.
+      - name: Code signing login (Certum)
+        if: needs.prepare-release.outputs.should_sign == 'true'
+        uses: TIANLI0/codesign@v1
+        with:
+          email: ${{ secrets.CERTUM_EMAIL }}
+          otpauth: ${{ secrets.CERTUM_OTPAUTH }}
+          thumbprint: ${{ vars.CERTUM_THUMBPRINT }}
+
+      - name: Sign THRM executables
+        if: needs.prepare-release.outputs.should_sign == 'true'
+        uses: TIANLI0/codesign/sign@v1
+        with:
+          root: build/bin
+          files: |
+            THRM.exe
+            THRM Core.exe
+            bridge/THRM TempBridge.exe
+          description: THRM
+          description-url: https://github.com/TIANLI0/THRM
+
+      - name: Rebuild and sign the installer from signed binaries
+        if: needs.prepare-release.outputs.should_sign == 'true'
+        shell: pwsh
+        run: |
+          # Same values the Taskfile package task passes: build/config.yml version, build/windows/pawnio.env.
+          $pawnioVersion = (Get-Content build/windows/pawnio.env |
+            Where-Object { $_ -match '^PAWNIO_FILE_VERSION=' } |
+            Select-Object -First 1) -replace '^PAWNIO_FILE_VERSION=', ''
+          if (-not $pawnioVersion) { throw 'PAWNIO_FILE_VERSION missing from build/windows/pawnio.env' }
+          $productVersion = (Select-String -Path build/config.yml -Pattern '^\s+version:\s*"?([^"#\s]+)"?' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $productVersion) { throw 'version missing from build/config.yml' }
+          Push-Location build/windows/installer
+          try {
+            fluentsetup build fluentsetup.json -D "Version=$productVersion" -D "PawnIOVersion=$($pawnioVersion.Trim())" `
+              --sign -D "CodesignThumbprint=$env:CODESIGN_THUMBPRINT" -o ../../bin
+            if ($LASTEXITCODE -ne 0) { throw "fluentsetup failed with exit code $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
+          $sig = Get-AuthenticodeSignature build/bin/THRM-amd64-installer.exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $env:CODESIGN_THUMBPRINT) { throw "Installer signature: $($sig.Status)" }
 
       - name: Collect release files
         shell: pwsh
@@ -210,9 +449,13 @@ jobs:
           }
           Compress-Archive -Path build/output/* -DestinationPath build/bin/THRM-windows-portable.zip -Force
 
+      - name: Code signing logout
+        if: always() && needs.prepare-release.outputs.should_sign == 'true'
+        uses: TIANLI0/codesign/logout@v1
+
       - name: Upload PR artifacts
         if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: THRM-windows-${{ github.event.pull_request.number }}
           path: |
@@ -223,7 +466,7 @@ jobs:
 
       - name: Upload branch artifacts
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: THRM-windows-${{ github.sha }}
           path: |
@@ -234,7 +477,7 @@ jobs:
 
       - name: Upload Windows release assets
         if: needs.prepare-release.outputs.should_publish_release == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-windows
           path: |
@@ -247,17 +490,20 @@ jobs:
     needs: prepare-release
     if: needs.prepare-release.outputs.should_build == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          # Versions come from build/config.yml and prepare-release outputs
+          # (build_version, previous_stable_tag); no history or tags are needed here.
+          fetch-depth: 1
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -265,23 +511,25 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.3.14'
 
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config \
-            libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libgtk-4-dev libwebkitgtk-6.0-dev \
             libhidapi-dev libudev-dev
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Cache frontend dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             frontend/node_modules
             ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('frontend/package.json', 'frontend/bun.lock', 'frontend/package-lock.json') }}
+          key: ${{ runner.os }}-bun-${{ hashFiles('frontend/package.json', 'frontend/bun.lock') }}
           restore-keys: |
             ${{ runner.os }}-bun-
 
@@ -296,17 +544,24 @@ jobs:
         shell: bash
         env:
           THRM_BUILD_VERSION: ${{ needs.prepare-release.outputs.build_version }}
+          PREVIOUS_STABLE_TAG: ${{ needs.prepare-release.outputs.previous_stable_tag }}
         run: |
           set -euo pipefail
 
-          VER="${THRM_BUILD_VERSION:-}"
-          if [ -z "$VER" ]; then
-            VER=$(grep -oE '"productVersion"[[:space:]]*:[[:space:]]*"[^"]+"' wails.json | sed -E 's/.*"([^"]+)"$/\1/')
+          # build/config.yml 的 info.version 是版本的唯一来源；PKGBUILD 的 pkgver 由它派生，不再需要比对两者。
+          # 这里只确保它真的能被解析出来，解析不出来就没必要继续打包。
+          PRODUCT_VER=$(sed -nE 's/^[[:space:]]+version:[[:space:]]*"?([^"#[:space:]]+)"?.*/\1/p' build/config.yml | head -n1)
+          if [ -z "$PRODUCT_VER" ]; then
+            echo "无法从 build/config.yml 解析 info.version" >&2
+            exit 1
           fi
+          echo "build/config.yml info.version: $PRODUCT_VER"
+
+          VER="${THRM_BUILD_VERSION:-$PRODUCT_VER}"
           [ -n "$VER" ] || VER="dev"
           echo "Packaging version: $VER"
 
-          ICON_SRC="frontend/public/brand/appicon.png"
+          ICON_SRC="build/appicon.png"
           RULES_SRC="scripts/99-flydigi-fan.rules"
           DIST="build/dist"
           rm -rf "$DIST" build/stage build/deb
@@ -317,6 +572,7 @@ jobs:
           mkdir -p "$STAGE"
           install -Dm755 build/thrm "$STAGE/thrm"
           install -Dm755 build/thrm-core "$STAGE/thrm-core"
+          install -Dm755 build/thrm-rapl-helper "$STAGE/thrm-rapl-helper"
           install -Dm755 scripts/install-portable.sh "$STAGE/install.sh"
           [ -f "$RULES_SRC" ] && install -Dm644 "$RULES_SRC" "$STAGE/99-flydigi-fan.rules"
           [ -f "$ICON_SRC" ] && install -Dm644 "$ICON_SRC" "$STAGE/appicon.png"
@@ -324,30 +580,47 @@ jobs:
           echo "Created $DIST/THRM-linux-amd64-portable.tar.gz"
 
           # ---------- Debian package ----------
+          # 预发布的版本号必须落在正确的升级链上，否则 apt 会拒绝升级，而且不会报错。
+          # 早先固定写 0.0.0 会让每个预发布看起来都比任何正式版旧，永远升不上去。
+          #
+          # 分两种情形，取决于 build/config.yml 的版本有没有领先于最近一个正式版：
+          #   领先（正在开发 3.7.0，上个正式版是 3.6.5）→ 3.7.0~nightly.X
+          #     dpkg 里 ~ 排在空之前，于是它低于 3.7.0，将来升正式版是升级。
+          #   持平（3.7.0 已发布，版本号还没往上 bump）→ 3.7.0+nightly.X
+          #     此时没有"下一个版本"可依附，只能表达成 3.7.0 之后的快照。
+          #     这个窗口不是罕见情况：release 提交先 bump 版本号再打 tag，
+          #     所以发布之后到下次 bump 之前，两者一直是持平的。
+          PREV_STABLE="${PREVIOUS_STABLE_TAG#[vV]}"
           case "$VER" in
-            nightly-*) DEB_VER="0.0.0~${VER#nightly-}" ;;
-            v*|V*)     DEB_VER="${VER#[vV]}" ;;
-            *)         DEB_VER="$VER" ;;
+            nightly-*)
+              NIGHTLY_ID="${VER#nightly-}"
+              NIGHTLY_ID="${NIGHTLY_ID//-/.}"
+              if [ -n "$PREV_STABLE" ] && ! dpkg --compare-versions "$PRODUCT_VER" gt "$PREV_STABLE"; then
+                DEB_VER="${PRODUCT_VER}+nightly.${NIGHTLY_ID}"
+                DEB_EXPECT=gt
+              else
+                DEB_VER="${PRODUCT_VER}~nightly.${NIGHTLY_ID}"
+                DEB_EXPECT=lt
+              fi
+              ;;
+            v*|V*) DEB_VER="${VER#[vV]}" ;;
+            *)     DEB_VER="$VER" ;;
           esac
           echo "Debian version: $DEB_VER"
+
+          # 版本序就是这段逻辑存在的全部意义，交给 dpkg 自己判定，别靠人推断。
+          if [ -n "${DEB_EXPECT:-}" ] && ! dpkg --compare-versions "$DEB_VER" "$DEB_EXPECT" "$PRODUCT_VER"; then
+            echo "预发布版本 $DEB_VER 与正式版 $PRODUCT_VER 的先后关系不是 $DEB_EXPECT" >&2
+            exit 1
+          fi
 
           PKGROOT="build/deb/thrm"
           install -Dm755 build/thrm "$PKGROOT/usr/bin/thrm"
           install -Dm755 build/thrm-core "$PKGROOT/usr/bin/thrm-core"
+          install -Dm755 build/thrm-rapl-helper "$PKGROOT/usr/bin/thrm-rapl-helper"
           [ -f "$ICON_SRC" ] && install -Dm644 "$ICON_SRC" "$PKGROOT/usr/share/icons/hicolor/256x256/apps/thrm.png"
-          [ -f "$RULES_SRC" ] && install -Dm644 "$RULES_SRC" "$PKGROOT/lib/udev/rules.d/99-flydigi-fan.rules"
-
-          install -d "$PKGROOT/usr/share/applications"
-          cat > "$PKGROOT/usr/share/applications/thrm.desktop" << 'EOF'
-          [Desktop Entry]
-          Type=Application
-          Name=THRM Fan Control
-          Comment=Flydigi BS Series Fan Controller
-          Exec=/usr/bin/thrm
-          Icon=thrm
-          Terminal=false
-          Categories=Utility;
-          EOF
+          [ -f "$RULES_SRC" ] && install -Dm644 "$RULES_SRC" "$PKGROOT/usr/lib/udev/rules.d/99-flydigi-fan.rules"
+          install -Dm644 packaging/linux/thrm.desktop "$PKGROOT/usr/share/applications/thrm.desktop"
 
           install -d "$PKGROOT/DEBIAN"
           cat > "$PKGROOT/DEBIAN/control" << EOF
@@ -356,10 +629,10 @@ jobs:
           Section: utils
           Priority: optional
           Architecture: amd64
-          Depends: libgtk-3-0, libwebkit2gtk-4.1-0, libhidapi-hidraw0
+          Depends: libgtk-4-1, libwebkitgtk-6.0-4, libhidapi-hidraw0
           Recommends: bluez
           Maintainer: TIANLI0 <wutianli@tianli0.top>
-          Description: THRM Fan Control
+          Description: THRM
            Flydigi BS series cooler and multi-brand fan controller.
           EOF
 
@@ -368,8 +641,14 @@ jobs:
           set -e
           if command -v udevadm >/dev/null 2>&1; then
             udevadm control --reload-rules || true
-            udevadm trigger || true
+            udevadm trigger --subsystem-match=usb --subsystem-match=hidraw || true
           fi
+          # The hidraw rules fall back to GROUP="input" because uaccess only covers an
+          # active local seat: Bluetooth HID hotplug and non-seat sessions (SSH, user
+          # services) get no ACL. Package scripts must not edit user groups, so tell
+          # the admin what to run.
+          echo "THRM: for Bluetooth HID access, add your user to the input group:"
+          echo '  sudo usermod -aG input $USER   # re-login afterwards'
           exit 0
           EOF
           chmod 0755 "$PKGROOT/DEBIAN/postinst"
@@ -379,60 +658,196 @@ jobs:
 
           ls -lh "$DIST"
 
+      - name: Package Arch Linux artifact (.pkg.tar.zst)
+        shell: bash
+        env:
+          THRM_BUILD_VERSION: ${{ needs.prepare-release.outputs.build_version }}
+          PREVIOUS_STABLE_TAG: ${{ needs.prepare-release.outputs.previous_stable_tag }}
+        run: |
+          set -euo pipefail
+
+          VER="${THRM_BUILD_VERSION:-}"
+          if [ -z "$VER" ]; then
+            VER=$(sed -nE 's/^[[:space:]]+version:[[:space:]]*"?([^"#[:space:]]+)"?.*/\1/p' build/config.yml | head -n1)
+          fi
+          [ -n "$VER" ] || VER="dev"
+
+          # pacman 的 vercmp 里多出来的段一律算"更新"，没有 dpkg 那个 ~ 的写法，
+          # 因此无法表达"低于 3.7.0"。改用 Arch VCS 包的通行惯例：以**上一个正式版**
+          # 为基，加 .r<日期>。3.6.5.r20260818 高于 3.6.5、低于 3.7.0，升级链是对的。
+          # 拿不到上一个正式版时（仓库还没发过版）才退回 0.0.0。
+          case "$VER" in
+            nightly-*)
+              NIGHTLY_ID="${VER#nightly-}"
+              ARCH_BASE="${PREVIOUS_STABLE_TAG#[vV]}"
+              [ -n "$ARCH_BASE" ] || ARCH_BASE="0.0.0"
+              ARCH_VER="${ARCH_BASE}.r${NIGHTLY_ID}"
+              ;;
+            v*|V*) ARCH_VER="${VER#[vV]}" ;;
+            *)     ARCH_VER="$VER" ;;
+          esac
+          ARCH_VER=$(printf '%s' "$ARCH_VER" | sed -E 's/[^[:alnum:]_+.]+/./g; s/^\.+//; s/\.+$//')
+          [ -n "$ARCH_VER" ] || ARCH_VER="0.0.0.dev"
+          echo "Arch package version: $ARCH_VER"
+          sed -i "s/^pkgver=.*/pkgver=$ARCH_VER/" PKGBUILD
+
+          # 预发布必须高于上一个正式版、低于下一个正式版。pacman 的 vercmp 只在容器里有，
+          # 顺带塞进下面那次 docker run 里校验，排错了直接让构建失败。
+          NEXT_VER=$(sed -nE 's/^[[:space:]]+version:[[:space:]]*"?([^"#[:space:]]+)"?.*/\1/p' build/config.yml | head -n1)
+
+          BUILDER_UID=$(id -u)
+          docker run --rm \
+            --env "BUILDER_UID=$BUILDER_UID" \
+            --env "ARCH_CHECK_VER=$ARCH_VER" \
+            --env "ARCH_CHECK_BASE=${ARCH_BASE:-}" \
+            --env "ARCH_CHECK_NEXT=$NEXT_VER" \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            archlinux:base-devel \
+            bash -euc '
+              if [ -n "${ARCH_CHECK_BASE:-}" ]; then
+                if [ "$(vercmp "$ARCH_CHECK_VER" "$ARCH_CHECK_BASE")" -le 0 ]; then
+                  echo "预发布 $ARCH_CHECK_VER 没有高于上一个正式版 $ARCH_CHECK_BASE" >&2
+                  exit 1
+                fi
+                # build/config.yml 与上个正式版持平时没有"下一个版本"可比，跳过上界检查。
+                if [ "$(vercmp "$ARCH_CHECK_NEXT" "$ARCH_CHECK_BASE")" -gt 0 ] \
+                   && [ "$(vercmp "$ARCH_CHECK_VER" "$ARCH_CHECK_NEXT")" -ge 0 ]; then
+                  echo "预发布 $ARCH_CHECK_VER 没有低于下一个正式版 $ARCH_CHECK_NEXT" >&2
+                  exit 1
+                fi
+              fi
+
+              builder=$(getent passwd "$BUILDER_UID" | cut -d: -f1)
+              if [ -z "$builder" ]; then
+                useradd --create-home --uid "$BUILDER_UID" --user-group builder
+                builder=builder
+              fi
+              runuser -u "$builder" -- env \
+                BUILDDIR=/tmp/thrm-makepkg \
+                PKGDEST=/workspace/build/dist \
+                makepkg --clean --force --noconfirm --nodeps
+            '
+
+          ls -lh build/dist/*.pkg.tar.zst
+
       - name: Upload PR artifacts
         if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: THRM-linux-${{ github.event.pull_request.number }}
           path: |
             build/dist/*.tar.gz
             build/dist/*.deb
+            build/dist/*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 14
 
       - name: Upload branch artifacts
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: THRM-linux-${{ github.sha }}
           path: |
             build/dist/*.tar.gz
             build/dist/*.deb
+            build/dist/*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 7
 
       - name: Upload Linux release assets
         if: needs.prepare-release.outputs.should_publish_release == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: |
             build/dist/*.tar.gz
             build/dist/*.deb
+            build/dist/*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 1
 
+  build-macos:
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_build == 'true'
+    # Apple Silicon runner. The .app is ad-hoc signed only (no Developer ID / notarization),
+    # so it is uploaded as a CI artifact and not yet attached to releases.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.14'
+
+      - name: Install Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Cache frontend dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            frontend/node_modules
+            ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('frontend/package.json', 'frontend/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Build THRM (macOS)
+        env:
+          THRM_BUILD_VERSION: ${{ needs.prepare-release.outputs.build_version }}
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Upload macOS artifacts
+        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v7
+        with:
+          name: THRM-macos-${{ github.event.pull_request.number || github.sha }}
+          path: build/bin/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
   publish-release:
-    needs: [prepare-release, build-windows, build-linux]
+    needs: [prepare-release, check, build-windows, build-linux]
     if: needs.prepare-release.outputs.should_publish_release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
+          # Release notes walk the commit range since the previous tag.
           fetch-depth: 0
 
       - name: Download Windows release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-windows
           path: dist/windows
 
       - name: Download Linux release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-linux
           path: dist/linux
@@ -528,7 +943,7 @@ jobs:
           }
 
           $allCommitLines = @($commitLines)
-          $nonUserFacingPathPattern = '^(?:\.github/|\.vscode/|scripts/|ota/|temp/|build/CMakeFiles/|bridge/TempBridge/(?:obj|bin)/|internal/(?:deviceproto|ipc|logger|record|types|version|plugins|hotkey|powernotify|appmeta)/|cmd/watchdog/|libmake/|docs/assets/)'
+          $nonUserFacingPathPattern = '^(?:\.github/|\.vscode/|scripts/|ota/|website/|internal/(?:deviceproto|ipc|logger|types|version|plugins|hotkey|powernotify|appmeta)/|docs/assets/)'
           $nonUserFacingFilePattern = '(?i)\.md$'
 
           $commitHasUserVisibleFiles = @{}
@@ -713,6 +1128,7 @@ jobs:
           RELEASE_NAME: ${{ needs.prepare-release.outputs.release_name }}
           RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
           RELEASE_DATE: ${{ needs.prepare-release.outputs.release_date }}
+          RELEASE_LABEL: ${{ needs.prepare-release.outputs.release_label }}
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -771,6 +1187,15 @@ jobs:
             $notes = New-FallbackNotes -ReleaseName $env:RELEASE_NAME -ReleaseTag $env:RELEASE_TAG -ReleaseDate $env:RELEASE_DATE -CommitLines $fallbackCommitLines -FileLines $fallbackFileLines
           }
 
+          if ($env:RELEASE_LABEL -eq 'Test pre-release') {
+            $testNotice = @(
+              '> ⚠️ 测试说明：此版本仅用于验证发布流程，不是正式发布。'
+              '> ⚠️ Test notice: this build only validates the release pipeline and is not a production release.'
+              ''
+            ) -join [Environment]::NewLine
+            $notes = $testNotice + [Environment]::NewLine + $notes.Trim()
+          }
+
           $notesRelativePath = 'build/release-context/release-notes.md'
           $notesFullPath = Join-Path $PWD $notesRelativePath
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -779,7 +1204,7 @@ jobs:
           "notes_path=$notesRelativePath" >> $env:GITHUB_OUTPUT
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: ${{ needs.prepare-release.outputs.release_name }}
           tag_name: ${{ needs.prepare-release.outputs.release_tag }}

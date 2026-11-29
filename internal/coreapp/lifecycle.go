@@ -2,7 +2,6 @@ package coreapp
 
 import (
 	"os"
-	"strings"
 	"time"
 
 	"github.com/TIANLI0/THRM/internal/autostart"
@@ -10,6 +9,7 @@ import (
 	"github.com/TIANLI0/THRM/internal/curveprofiles"
 	"github.com/TIANLI0/THRM/internal/device"
 	"github.com/TIANLI0/THRM/internal/ipc"
+	"github.com/TIANLI0/THRM/internal/logger"
 	"github.com/TIANLI0/THRM/internal/powernotify"
 	"github.com/TIANLI0/THRM/internal/smartcontrol"
 	"github.com/TIANLI0/THRM/internal/tray"
@@ -88,6 +88,12 @@ func (a *CoreApp) Start() error {
 		}
 	}
 	a.syncManualGearLevelMemory(cfg)
+	// 托盘与通知的语言要在 IPC 和托盘启动前定好：开机自启时 GUI 往往还没打开。
+	a.initUILanguage(cfg.UILanguage)
+	if a.rtssPublisher != nil {
+		a.rtssPublisher.Configure(cfg.RTSS.Enabled, time.Duration(cfg.RTSS.UpdateIntervalMS)*time.Millisecond)
+		a.rtssPublisher.SetPosition(cfg.RTSS.PositionMode, cfg.RTSS.PositionX, cfg.RTSS.PositionY)
+	}
 	a.logInfo("配置加载完成，配置路径: %s", cfg.ConfigPath)
 
 	// 同步调试模式配置
@@ -99,6 +105,17 @@ func (a *CoreApp) Start() error {
 		a.logInfo("从配置文件同步调试模式: 启用")
 	}
 	a.deviceManager.SetDebugCapture(cfg.DebugMode)
+
+	// 旧版本创建的自启动任务继承了"电池供电时不启动/满 72 小时后终止"两个默认值，
+	// 先就地升级，再同步开关状态。
+	if upgraded, err := a.autostartManager.EnsureAutoStartTaskHealthy(); err != nil {
+		a.logError("升级自启动任务定义失败: %v", err)
+	} else if upgraded {
+		a.logInfo("已升级自启动任务定义")
+	}
+
+	// 飞智空间站兼容：开关打开时补齐新出现的散热器设备节点（重新配对/换设备会产生新节点）。
+	a.ensureFlydigiCompat("startup")
 
 	// 检查并同步Windows自启动状态
 	a.logInfo("检查Windows自启动状态")
@@ -151,25 +168,45 @@ func (a *CoreApp) Start() error {
 		a.logInfo("已注册系统睡眠/唤醒通知")
 	}
 	if stop, err := powernotify.RegisterHIDInterfaceArrivalNotifications(
-		device.VendorID,
-		[]uint16{device.ProductIDBS2PRO, device.ProductIDBS3, device.ProductIDBS3PRO, device.ProductIDBS2},
+		[]powernotify.HIDDeviceID{
+			// BS2 / BS3 系列（VID 0x37D7）
+			{VendorID: device.VendorID, ProductID: device.ProductIDBS2PRO},
+			{VendorID: device.VendorID, ProductID: device.ProductIDBS3},
+			{VendorID: device.VendorID, ProductID: device.ProductIDBS3PRO},
+			{VendorID: device.VendorID, ProductID: device.ProductIDBS2},
+			// BS1 用独立的 VID/PID。不登记的话，BS1 插上线时收不到到达通知，
+			// 而健康检查又因为“通知已注册”放慢轮询，结果是只能手动点连接。
+			{VendorID: device.BS1HIDVendorID, ProductID: device.BS1HIDProductID},
+		},
 		a.onSupportedHIDArrival,
 	); err != nil {
 		a.logDebug("注册 HID 接口到达通知失败，将使用周期性重试兜底: %v", err)
 	} else {
 		a.hidArrivalNotifyStop = stop
+		a.hidArrivalNotifyActive.Store(true)
 		a.logInfo("已注册飞智 HID 设备接口到达通知")
 	}
 
-	// 启动健康监控
-	if cfg.GuiMonitoring {
-		a.logInfo("启动健康监控")
-		a.safeGo("startHealthMonitoring", func() {
-			a.startHealthMonitoring()
-		})
-	}
+	// 注册关机/注销通知。设备不会因为主机停止发命令而停转（实测），
+	// 所以必须在系统断电前主动下发一次 0 转速。
+	startSessionEndWatcher(a.handleSystemShutdown, a.handleShutdownCancelled)
+	a.logInfo("已注册系统关机通知")
+
+	// 启动健康监控。
+	//
+	// 这里不再受 cfg.GuiMonitoring 开关控制：该开关名义上只关"GUI 监控"，
+	// 但健康循环同时承担设备断线重连兜底、温控循环自愈、托盘健康检查，以及
+	// 唤醒通知丢失时基于时间间隔的唤醒检测。一旦关掉，若挂起通知已生效而唤醒
+	// 通知未送达，核心会停在"已挂起"状态永久僵死——温控循环自己不会重启，
+	// 也没有任何其它路径能恢复。自愈必须无条件运行。
+	a.logInfo("启动健康监控")
+	a.safeGo("startHealthMonitoring", func() {
+		a.startHealthMonitoring()
+	})
 
 	a.logInfo("=== THRM 核心服务启动完成 ===")
+	// 核心重启同样会在曲线上留下一段空窗，标出来才能和"系统休眠"区分开。
+	a.recordTimelineEvent(types.TimelineEventTypeMode, types.TimelineKeyCoreStarted)
 
 	// 软件启动后立即开始温度监控（与智能控温开关解耦）
 	a.safeGo("startTemperatureMonitoring@Start", func() {
@@ -223,6 +260,10 @@ func (a *CoreApp) Stop() {
 			a.logError("等待温度监控停止超时，继续执行退出流程")
 		}
 	}
+	// 历史记录攒够一批才落盘，退出前补写一次，否则每次关机/重启都会丢掉最后一段采样。
+	a.flushTemperatureHistory("shutdown")
+	// 控温循环退出时已保存学习偏移；等待超时的情况下在这里兜底。
+	a.saveLearnedOffsetsIfDirty("shutdown")
 	if a.hotkeyManager != nil {
 		a.hotkeyManager.Stop()
 	}
@@ -232,6 +273,9 @@ func (a *CoreApp) Stop() {
 
 	// 停止所有监控
 	a.DisconnectDevice()
+	if a.rtssPublisher != nil {
+		a.rtssPublisher.Close()
+	}
 
 	// 停止桥接程序
 	a.bridgeManager.Stop()
@@ -248,6 +292,15 @@ func (a *CoreApp) Stop() {
 	a.cleanup()
 
 	a.logInfo("核心服务已停止")
+}
+
+func (a *CoreApp) flushTemperatureHistory(reason string) {
+	if a.tempHistory == nil {
+		return
+	}
+	if err := a.tempHistory.Flush(); err != nil {
+		a.logError("温度历史落盘失败[%s]: %v", reason, err)
+	}
 }
 
 // initSystemTray 初始化系统托盘
@@ -270,25 +323,28 @@ func (a *CoreApp) initSystemTray() {
 			return profile.Name
 		},
 		func() ([]tray.CurveOption, string) {
-			cfg := a.configManager.Get()
+			cfg := a.trayConfigView()
 			options := make([]tray.CurveOption, 0, len(cfg.FanCurveProfiles))
 			for _, p := range cfg.FanCurveProfiles {
 				if p.ID == "" {
 					continue
 				}
-				name := p.Name
-				if strings.TrimSpace(name) == "" {
-					name = "默认"
-				}
-				options = append(options, tray.CurveOption{ID: p.ID, Name: name})
+				options = append(options, tray.CurveOption{ID: p.ID, Name: curveDisplayName(p.Name)})
 			}
 			return options, cfg.ActiveFanCurveProfileID
 		},
 		func() tray.Status {
+			// 先取设备侧数据，再拿 a.mutex。
+			//
+			// GetCurrentFanData 内部要设备层的 m.mutex，而灯效下发会持有那把锁
+			// 长达数秒（19 帧逐条往返）。如果在 a.mutex 里取，就构成
+			// a.mutex → m.mutex 的反向顺序，与灯效路径（m.mutex → 末尾的 a.mutex）
+			// 互锁：设备读循环拿不到 a.mutex → ACK 读不出来 → 灯效命令全部超时。
+			fanData := a.deviceManager.GetCurrentFanData()
+
 			a.mutex.RLock()
 			defer a.mutex.RUnlock()
-			cfg := a.configManager.Get()
-			fanData := a.deviceManager.GetCurrentFanData()
+			cfg := a.trayConfigView()
 			var currentRPM uint16
 			if fanData != nil {
 				currentRPM = fanData.CurrentRPM
@@ -298,27 +354,39 @@ func (a *CoreApp) initSystemTray() {
 				if p.ID == "" {
 					continue
 				}
-				name := p.Name
-				if strings.TrimSpace(name) == "" {
-					name = "默认"
-				}
-				curveOptions = append(curveOptions, tray.CurveOption{ID: p.ID, Name: name})
+				curveOptions = append(curveOptions, tray.CurveOption{ID: p.ID, Name: curveDisplayName(p.Name)})
 			}
 
 			return tray.Status{
-				Connected:            a.isConnected,
-				CPUTemp:              a.currentTemp.CPUTemp,
-				GPUTemp:              a.currentTemp.GPUTemp,
-				CurrentRPM:           currentRPM,
-				AutoControlState:     cfg.AutoControl,
-				ActiveCurveProfileID: cfg.ActiveFanCurveProfileID,
-				CurveProfiles:        curveOptions,
+				Connected: a.isConnected,
+				CPUTemp:   a.currentTemp.CPUTemp,
+				GPUTemp:   a.currentTemp.GPUTemp,
+				// 功耗读不到时这里就是 0，托盘据此隐藏对应条目。
+				// 用户关掉 GPU 监测时桥接根本不会读 GPU，GPUTemp/GPUPower 都是 0，
+				// 但那是"没读"而不是"读不到"，所以把开关状态一并传过去。
+				CPUPower:              a.currentTemp.CPUPower,
+				GPUPower:              a.currentTemp.GPUPower,
+				GPUMonitoringDisabled: cfg.DisableGpuMonitoring,
+				CurrentRPM:            currentRPM,
+				AutoControlState:      cfg.AutoControl,
+				ActiveCurveProfileID:  cfg.ActiveFanCurveProfileID,
+				CurveProfiles:         curveOptions,
 			}
 		},
 	)
 	// 自启动场景下延时注册托盘：等待任务栏通知区域稳定后再注册，避免开机快速启动时图标丢失。
 	a.trayManager.SetAutoStartLaunch(a.isAutoStartLaunch)
+	// 用户可能已经在设置里关掉了托盘：先定好可见性再启动，避免图标闪现一下又被移除。
+	a.applyTrayVisibility(a.configManager.Get())
 	a.trayManager.Init()
+}
+
+// applyTrayVisibility 按配置同步系统托盘图标的可见性。
+func (a *CoreApp) applyTrayVisibility(cfg types.AppConfig) {
+	if a.trayManager == nil {
+		return
+	}
+	a.trayManager.SetEnabled(!cfg.DisableSystemTray)
 }
 
 // cleanup 清理资源
@@ -333,19 +401,19 @@ func (a *CoreApp) cleanup() {
 // 日志辅助方法
 func (a *CoreApp) logInfo(format string, v ...any) {
 	if a.logger != nil {
-		a.logger.Info(format, v...)
+		logger.Wrapped(a.logger).Info(format, v...)
 	}
 }
 
 func (a *CoreApp) logError(format string, v ...any) {
 	if a.logger != nil {
-		a.logger.Error(format, v...)
+		logger.Wrapped(a.logger).Error(format, v...)
 	}
 }
 
 func (a *CoreApp) logDebug(format string, v ...any) {
 	if a.logger != nil {
-		a.logger.Debug(format, v...)
+		logger.Wrapped(a.logger).Debug(format, v...)
 	}
 }
 

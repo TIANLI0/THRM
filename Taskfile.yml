@@ -1,0 +1,162 @@
+# THRM GUI 的 Wails v3 构建任务，用 `wails3 task <任务名>` 运行（无需单独安装 Task）。
+# 版本号由 build.bat / build.sh 从 build/config.yml 解析后通过 VERSION= 传入。
+#
+#   wails3 task build            构建 GUI（build/bin/THRM[.exe]）
+#   wails3 task package          Windows：构建并用 FluentSetup 打安装包
+#   wails3 task package:darwin   macOS：构建并打成 universal 的 THRM.app + .dmg（需事先构建 build/bin/thrm-core）
+#   wails3 task bindings         只重新生成前端绑定
+#   wails3 dev                   开发模式（见 dev 任务）
+version: '3'
+
+# 内置 PawnIO 安装器的固定版本与 SHA-256（build_bridge.bat 下载校验、package 任务传给 FluentSetup 共用）。
+dotenv: ['build/windows/pawnio.env']
+
+vars:
+  APP_NAME: THRM
+  BIN_DIR: '{{.BIN_DIR | default "build/bin"}}'
+  # 渲染到这里的 Wails 构建资源（info.json、wails_tools.nsh 等）是构建中间产物，已加入 .gitignore。
+  ASSETS_DIR: build/.wails
+  VERSION: '{{.VERSION | default "dev"}}'
+  # 写进 exe 版本资源与安装包的版本号，只能是纯数字的 x.y.z。
+  PRODUCT_VERSION: '{{.PRODUCT_VERSION | default "0.0.0"}}'
+  DEV_PORT: '{{.WAILS_VITE_PORT | default "9245"}}'
+  LDFLAGS: -X github.com/TIANLI0/THRM/internal/version.BuildVersion={{.VERSION}}
+  # macOS：默认打 Apple Silicon + Intel 的 universal 包；最低系统版本与 Go 1.27 的支持范围一致。
+  MAC_ARCHS: '{{.MAC_ARCHS | default "arm64 amd64"}}'
+  MACOS_MIN: '{{.MACOS_MIN | default "13.0"}}'
+  GO_TAGS: '{{if eq .DEV "true"}}{{.EXTRA_TAGS}}{{else}}production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}{{end}}'
+
+tasks:
+  frontend:install:
+    dir: frontend
+    sources:
+      - package.json
+      - bun.lock
+    generates:
+      - node_modules
+    cmds:
+      # 锁文件是唯一依赖来源：与 bun.lock 不一致时直接失败，不偷偷改写它。
+      - bun install --frozen-lockfile
+
+  bindings:
+    summary: 用静态分析生成前端绑定（服务方法、模型与强类型事件）
+    cmds:
+      # guiapp 里的 RegisterEvent 只有把该包列为扫描目标，生成器才能看到。
+      # 生成 JS（JSDoc 带完整类型）而不是 TS：生成代码用 "./x.js" 引用同目录模块，
+      # Turbopack 不会把它解析回 .ts 文件。
+      - wails3 generate bindings -clean=true -d frontend/bindings -silent . ./internal/guiapp
+
+  frontend:build:
+    deps: [frontend:install, bindings]
+    dir: frontend
+    # 开发模式页面由 Next 开发服务器提供，只要 dist 在（go:embed 需要）就不必重新打包。
+    status:
+      - '{{if eq .DEV "true"}}test -d dist{{else}}exit 1{{end}}'
+    cmds:
+      - bun run build
+
+  frontend:dev:
+    deps: [frontend:install, bindings]
+    dir: frontend
+    cmds:
+      - bun run dev --port {{.DEV_PORT}}
+
+  assets:
+    summary: 按 build/config.yml 渲染构建资源，只取需要的文件（manifest 用仓库里要求管理员权限的那份）
+    cmds:
+      - wails3 update build-assets -config build/config.yml -dir {{.ASSETS_DIR}} -name {{.APP_NAME}} -binaryname {{.APP_NAME}} -productversion {{.PRODUCT_VERSION}} -silent
+      # Wails 自带的 info.json 模板缺 FileVersion 字符串与固定 product_version，资源管理器和
+      # FileVersionInfo 会读不到任何版本信息，所以用仓库里完整的那份替换版本号后覆盖它。
+      # WriteAllText 默认写无 BOM 的 UTF-8，Go 的 JSON 解析不认 BOM。
+      - cmd: powershell -NoProfile -Command "[IO.File]::WriteAllText('{{.ASSETS_DIR}}/windows/info.json', [IO.File]::ReadAllText('build/windows/info.json').Replace('@VERSION@', '{{.PRODUCT_VERSION}}'))"
+        platforms: [windows]
+
+  build:
+    summary: 构建 GUI
+    cmds:
+      - task: build:{{OS}}
+
+  build:windows:
+    internal: true
+    deps:
+      - task: frontend:build
+      - task: assets
+    cmds:
+      - wails3 generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info {{.ASSETS_DIR}}/windows/info.json -out wails_windows_amd64.syso
+      - defer: '{{if eq OS "windows"}}powershell -NoProfile -Command Remove-Item -ErrorAction SilentlyContinue wails_windows_amd64.syso{{else}}rm -f wails_windows_amd64.syso{{end}}'
+      - go build {{if .GO_TAGS}}-tags {{.GO_TAGS}}{{end}} -trimpath -buildvcs=false -ldflags="{{if ne .DEV "true"}}-s -w -H windowsgui {{end}}{{.LDFLAGS}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}.exe" .
+
+  build:linux:
+    internal: true
+    deps:
+      - task: frontend:build
+    cmds:
+      # 默认链接 GTK4 + WebKitGTK 6.0；需要老发行版的 GTK3 栈时传 EXTRA_TAGS=gtk3。
+      - go build {{if .GO_TAGS}}-tags {{.GO_TAGS}}{{end}} -trimpath -buildvcs=false -ldflags="{{if ne .DEV "true"}}-s -w {{end}}{{.LDFLAGS}}" -o "{{.BIN_DIR}}/thrm" .
+    env:
+      CGO_ENABLED: 1
+
+  build:darwin:
+    internal: true
+    deps:
+      - task: frontend:build
+    cmds:
+      # 每个架构单独编译（cgo 由 clang 的 -arch 交叉编译），再用 lipo 合成 universal 二进制。
+      - |
+        set -e
+        slices=""
+        for arch in {{.MAC_ARCHS}}; do
+          GOARCH=$arch go build {{if .GO_TAGS}}-tags {{.GO_TAGS}}{{end}} -trimpath -buildvcs=false -ldflags="{{if ne .DEV "true"}}-s -w {{end}}{{.LDFLAGS}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}-$arch" .
+          slices="$slices {{.BIN_DIR}}/{{.APP_NAME}}-$arch"
+        done
+        lipo -create -output "{{.BIN_DIR}}/{{.APP_NAME}}" $slices
+        rm -f $slices
+    env:
+      CGO_ENABLED: 1
+      CGO_CFLAGS: -mmacosx-version-min={{.MACOS_MIN}}
+      CGO_LDFLAGS: -mmacosx-version-min={{.MACOS_MIN}}
+      MACOSX_DEPLOYMENT_TARGET: '{{.MACOS_MIN}}'
+
+  package:darwin:
+    summary: macOS：构建 GUI，与 {{.BIN_DIR}}/thrm-core 一起打成 THRM.app（ad-hoc 签名）和 .dmg
+    platforms: [darwin]
+    deps: [build]
+    vars:
+      APP_BUNDLE: '{{.BIN_DIR}}/{{.APP_NAME}}.app'
+      DMG_PATH: '{{.BIN_DIR}}/{{.APP_NAME}}-macos-{{if contains " " (trim .MAC_ARCHS)}}universal{{else}}{{trim .MAC_ARCHS}}{{end}}.dmg'
+    preconditions:
+      - sh: test -x "{{.BIN_DIR}}/thrm-core"
+        msg: "缺少 {{.BIN_DIR}}/thrm-core：先运行 ./build.sh，或手动构建 ./cmd/core"
+    cmds:
+      - rm -rf -- "{{.APP_BUNDLE}}" "{{.DMG_PATH}}"
+      - mkdir -p "{{.APP_BUNDLE}}/Contents/MacOS" "{{.APP_BUNDLE}}/Contents/Resources" "{{.ASSETS_DIR}}"
+      # 图标只生成到构建中间目录，不覆盖仓库里的 Windows icon.ico。
+      - wails3 generate icons -input build/appicon.png -macfilename "{{.APP_BUNDLE}}/Contents/Resources/icons.icns" -windowsfilename "{{.ASSETS_DIR}}/icon.ico"
+      - sed -e "s/@VERSION@/{{.PRODUCT_VERSION}}/g" -e "s/@MACOS_MIN@/{{.MACOS_MIN}}/g" build/darwin/Info.plist > "{{.APP_BUNDLE}}/Contents/Info.plist"
+      - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.APP_BUNDLE}}/Contents/MacOS/{{.APP_NAME}}"
+      - cp "{{.BIN_DIR}}/thrm-core" "{{.APP_BUNDLE}}/Contents/MacOS/thrm-core"
+      # 没有 Developer ID 时用 ad-hoc 签名：Apple Silicon 拒绝运行未签名代码，且签名要把
+      # Info.plist 绑进去，蓝牙权限说明才会生效。
+      - xattr -cr "{{.APP_BUNDLE}}"
+      - codesign --force --deep --sign - "{{.APP_BUNDLE}}"
+      - codesign --verify --deep --strict "{{.APP_BUNDLE}}"
+      - hdiutil create -volname "{{.APP_NAME}}" -srcfolder "{{.APP_BUNDLE}}" -ov -format UDZO "{{.DMG_PATH}}"
+
+  package:
+    summary: Windows：构建 GUI 并用 FluentSetup 打安装包 build/bin/THRM-amd64-installer.exe（THRM Core.exe 需事先构建好）
+    deps: [build]
+    dir: build/windows/installer
+    cmds:
+      # fluentsetup 来自 PATH（或环境变量 FLUENTSETUP），见 https://github.com/TIANLI0/FluentSetup/releases；
+      # 安装包定义在 fluentsetup.json，版本号与内置 PawnIO 版本通过 -D 传入。
+      # WebView2 引导程序由 fluentsetup 构建时从微软官方下载（"auto": "bundle"，校验签名，缓存一天）。
+      - '"${FLUENTSETUP:-fluentsetup}" build fluentsetup.json -D "Version={{.PRODUCT_VERSION}}" -D "PawnIOVersion={{.PAWNIO_FILE_VERSION}}" -o ../../bin'
+
+  run:
+    cmds:
+      - '{{.BIN_DIR}}/{{if eq OS "windows"}}{{.APP_NAME}}.exe{{else if eq OS "darwin"}}{{.APP_NAME}}{{else}}thrm{{end}}'
+
+  dev:
+    summary: 开发模式：Go 改动自动重编译，前端由 Next 开发服务器热更新
+    cmds:
+      - wails3 dev -config build/config.yml -port {{.DEV_PORT}}

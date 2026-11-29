@@ -1,4 +1,35 @@
 {
+  "firmwareUpdate": {
+    "rowTitle": "Firmware update",
+    "rowDescription": "Flash official or custom firmware (requires download mode)",
+    "rowAction": "Open",
+    "title": "Firmware update",
+    "subtitle": "Flash the latest official firmware or a custom build",
+    "unsupported": "Firmware flashing is currently Windows-only.",
+    "unknownDevice": "Unknown device",
+    "ispReady": "In download mode",
+    "ispWaiting": "Waiting for download mode",
+    "driverOk": "Driver ready",
+    "driverMissing": "Driver needed",
+    "enterDownloadMode": "Put the device into download mode: hold the button on the device, then plug in USB.",
+    "installDriver": "Install driver",
+    "uninstallDriver": "Uninstall driver",
+    "driverInstalled": "Driver installed",
+    "driverUninstalled": "Driver uninstalled",
+    "checkOfficial": "Check for official update",
+    "pickLocal": "Pick local file",
+    "official": "Official",
+    "custom": "THRM custom",
+    "currentFirmware": "Current firmware",
+    "noFirmware": "No firmware available",
+    "flashNow": "Flash",
+    "flashing": "Flashing…",
+    "writing": "Writing",
+    "verifying": "Verifying",
+    "flashSuccess": "Flashing done, device reset",
+    "flashFailed": "Flashing failed",
+    "footer": "Uses the built-in WinUSB driver (one admin prompt); uninstall anytime here or in Device Manager. If flashing fails, re-enter download mode and retry — bricking is very unlikely."
+  },
   "connectionRecovery": {
     "title": "Connection guide",
     "temperatureTitle": "Temperature monitoring needs attention",
@@ -30,7 +61,8 @@
     "languages": {
       "zh-CN": "Simplified Chinese",
       "en-US": "English",
-      "ja-JP": "Japanese"
+      "ja-JP": "Japanese",
+      "ko-KR": "Korean"
     },
     "actions": {
       "apply": "Apply",
@@ -93,7 +125,7 @@
   },
   "store": {
     "bridgeWarning": {
-      "default": "CPU/GPU temperature reading failed. Try reinitializing temperature monitoring. If the CPU temperature is still empty, install or update PawnIO, or close other hardware monitoring tools."
+      "default": "CPU/GPU temperature reading failed. CPU temperature is read through the PawnIO driver — click \"Reinstall PawnIO\" and then restart THRM. If it still fails, close other hardware monitoring tools and try again."
     },
     "coreService": {
       "unavailable": "Core service is unavailable. Check whether THRM Core.exe was quarantined by security software, or restore/reinstall Core and try again.",
@@ -128,8 +160,13 @@
       "good": "Good"
     },
     "tempGauge": {
-      "loading": "Reading...",
-      "monitoringDisabled": "Monitoring off"
+      "loading": "Reading..."
+    },
+    "gpuAbsent": {
+      "hint": "No GPU temperature found",
+      "action": "Turn off GPU monitoring",
+      "actionTooltip": "No graphics card with a temperature sensor was found. On PCs without a discrete GPU, or whose integrated GPU reports no temperature, you can turn off GPU monitoring: fan control then uses CPU temperature only and this card is hidden from the home page.",
+      "disabledHint": "The GPU card is now hidden from the home page. To bring it back, turn \"Monitor\" back on under Settings → Fan control → GPU baseline."
     },
     "fan": {
       "targetSummary": "Target {{target}} · {{gear}}"
@@ -179,6 +216,7 @@
     },
     "maxRpmHint": {
       "bs1": "BS1 can reach up to 3000 RPM in overclock mode.",
+      "max5000": "The custom speed ceiling is set to 5000 RPM.",
       "max4000": "The overclock ceiling is unlocked. Maximum fan speed is 4000 RPM.",
       "max3300": "The current maximum is the strong gear at 3300 RPM. Use a PD 27W charger to unlock the upper limit.",
       "max2760": "The current maximum is the standard gear at 2760 RPM. Use a PD 27W charger to unlock the upper limit.",
@@ -200,7 +238,8 @@
       "cpuTemperature": "CPU temperature",
       "gpuTemperature": "GPU temperature",
       "fanRpm": "Fan RPM",
-      "laptopFan": "Laptop fan speed"
+      "laptopFan": "Laptop fan speed",
+      "laptopFanTooltip": "This is the laptop's built-in fan speed"
     },
     "disconnected": {
       "title": "Device not connected",
@@ -214,7 +253,9 @@
       "transportLine": "Transport: {{transport}}",
       "pipeLine": "Named pipe: {{pipe}}",
       "diagnosticsLine": "Diagnostics: {{message}}",
-      "reinitialize": "Reinitialize temperature monitoring"
+      "reinitialize": "Reinitialize temperature monitoring",
+      "reinstallPawnIo": "Reinstall PawnIO",
+      "reinstallPawnIoRunning": "Reinstalling PawnIO…"
     },
     "controlProtection": "Control and protection",
     "stats": {
@@ -225,6 +266,25 @@
       "tempStatus": "Temperature status",
       "cpuPower": "CPU power",
       "gpuPower": "GPU power"
+    },
+    "layout": {
+      "moveEarlier": "Move earlier",
+      "moveLater": "Move later",
+      "moveFirst": "Move to first",
+      "moveLast": "Move to last",
+      "reset": "Restore default order",
+      "cards": {
+        "hero": "Device overview",
+        "cpu": "CPU temperature",
+        "gpu": "GPU temperature",
+        "fan": "Fan speed",
+        "runtime": "Runtime details",
+        "curve": "Fan curve",
+        "history": "Temperature history"
+      },
+      "startSorting": "Drag to reorder",
+      "stopSorting": "Done",
+      "sortingHint": "Drag cards to reorder — press Esc to finish"
     }
   },
   "manualGear": {
@@ -252,17 +312,38 @@
     "title": "About {{name}}",
     "description": "{{name}} is a third-party driver and control utility for FlyDigi laptop pressure-cooling devices.",
     "images": {
-      "logoAlt": "{{name}} logo",
       "wordmarkAlt": "{{name}} wordmark",
       "avatarAlt": "Tianli avatar",
       "supportQrAlt": "{{label}} QR code"
     },
+    "specs": {
+      "license": "Open-source license",
+      "platform": "Supported platforms",
+      "models": "Supported device series"
+    },
     "version": {
       "current": "Current {{version}}",
       "latest": "Latest {{version}}",
+      "deviceFirmware": "Current device firmware",
+      "firmwareReading": "Reading…",
+      "firmwareReadFailed": "Failed to read firmware version",
+      "firmwareRetry": "Retry",
+      "firmwareUnsupported": "Firmware version readback is not supported by this device",
+      "firmwareDisconnected": "Device not connected",
+      "copyFirmwareTooltip": "Click to copy the firmware version",
+      "deviceIdentifier": "Device ID: {{id}}",
+      "deviceIdentifierLabel": "Device ID",
+      "deviceCpu": "Device MCU: {{model}}",
+      "deviceCpuUnknown": "Not identified by firmware",
+      "hidRelease": "HID release field: {{value}}",
+      "noDevice": "Disconnected",
+      "copyTooltip": "Click to copy the version",
+      "copied": "Copied: {{version}}",
+      "copyFailed": "Copy failed",
       "checkingShort": "Checking...",
       "checkingButton": "Checking",
       "checkUpdate": "Check for updates",
+      "checkUpdateSubtitle": "Fetch the latest release info",
       "channelStable": "Stable",
       "channelPrerelease": "Pre-release",
       "prereleaseBadge": "Pre-release",
@@ -288,7 +369,11 @@
       "floatDoneHint": "This app will close and install automatically. A status window shows progress, then the new version restarts.",
       "updaterWindowTitle": "THRM is updating",
       "updaterWindowBody": "Installing the new version automatically. Please do not close this window",
-      "updaterWindowRestarting": "Update complete, restarting the app"
+      "updaterWindowRestarting": "Update complete, restarting the app",
+      "changelogTitle": "Release notes",
+      "changelogTitleWithVersion": "Release notes · {{version}}",
+      "viewChangelog": "View release notes",
+      "viewChangelogWithVersion": "View {{version}} release notes"
     },
     "contact": {
       "title": "Developer and contact",
@@ -296,6 +381,7 @@
       "email": "Email",
       "feedbackGroup": "Feedback group",
       "feedbackGroupEntry": "QQ group link",
+      "website": "Official website",
       "repository": "Open-source repository",
       "repositoryPlatform": "GitHub"
     },
@@ -337,6 +423,21 @@
       "authorBadge": "Author",
       "anonymous": "Anonymous",
       "thanks": "Thank you for every bit of support — THRM is better because of you ❤"
+    },
+    "openSource": {
+      "title": "Open Source Notices",
+      "description": "THRM is open source under the MIT license. Distributed builds of this software include the open-source components listed below, each under its own license terms. Full license texts and copyright notices are available in the corresponding project repositories.",
+      "appLicense": "THRM itself is licensed under MIT",
+      "count": "{{total}} components",
+      "viewSource": "View this project's source",
+      "mplNotice": "LibreHardwareMonitorLib is licensed under MPL-2.0 and is used here as an unmodified binary; its source code is available from the repository linked above.",
+      "groups": {
+        "framework": "Application framework and runtime",
+        "frontend": "UI and frontend libraries",
+        "device": "Device and system integration",
+        "backend": "Backend libraries",
+        "fonts": "Fonts"
+      }
     }
   },
   "fanCurve": {
@@ -404,13 +505,7 @@
           "label": "Quiet first",
           "description": "Only allows learned RPM decreases, avoiding unnecessary fan ramp-up."
         }
-      },
-      "predictiveTitle": "Power-aware prediction",
-      "predictiveDescription": "Ramps up early from CPU/GPU power surges and temperature trends, before the measured temperature crosses a curve point. Independent from adaptive learning.",
-      "laptopGuardTitle": "Laptop fan-linked slow ramp-down",
-      "laptopGuardDescription": "While the laptop's own CPU/GPU fans are still near their recent peak, limits how fast the cooling pad ramps down, preventing oscillation where a quick temperature drop slows the pad and the temperature bounces back.",
-      "laptopGuardToggleAria": "Toggle laptop fan-linked slow ramp-down",
-      "predictiveToggleAria": "Toggle power-aware prediction"
+      }
     },
     "noiseTest": {
       "title": "Fan noise test",
@@ -449,12 +544,10 @@
         "kneeTitle": "Noise knee",
         "kneeValue": "Noise rises sharply from about {{rpm}} RPM",
         "noKnee": "No clear knee detected",
-        "resonance": "Resonance peak detected near {{rpm}} RPM ({{db}} dB above trend). Consider setting a {{min}}-{{max}} RPM avoidance range.",
+        "resonance": "Resonance peak detected near {{rpm}} RPM ({{db}} dB above trend). Consider steering the curve away from that speed.",
         "lowConfidence": "Total noise variation is too small for a reliable measurement. Move the microphone closer to the cooler, make sure the room is quiet, and run the test again. Saving this result is not recommended.",
         "applyProfile": "Save noise profile for adaptive learning",
         "profileApplied": "Noise profile saved",
-        "applyAvoidance": "Set avoidance range {{min}}-{{max}} RPM",
-        "avoidanceApplied": "Avoidance range set",
         "retest": "Test again",
         "close": "Done"
       },
@@ -466,32 +559,8 @@
         "failed": "Noise test failed",
         "restoreFailed": "Failed to restore fan settings, please check the speed mode manually",
         "profileSaved": "Noise profile saved. Adaptive learning will use measured noise for quiet optimization",
-        "avoidanceSaved": "Avoidance range {{min}}-{{max}} RPM enabled",
         "applyFailed": "Save failed"
       }
-    },
-    "avoidance": {
-      "title": "Noise avoidance range",
-      "badge": "Enabled",
-      "description": "When smart control calculates a target RPM inside a noisy range, it automatically jumps outside that range to reduce intermittent bearing noise.",
-      "toggleAria": "Toggle noise avoidance range",
-      "minTitle": "Range start",
-      "minDescription": "Lower RPM boundary of the noisy range.",
-      "maxTitle": "Range end",
-      "maxDescription": "Upper RPM boundary of the noisy range.",
-      "marginTitle": "Avoidance margin",
-      "marginDescription": "Extra RPM distance added when jumping outside the range.",
-      "bypassTitle": "High-temp bypass",
-      "bypassDescription": "Temporarily ignore the range above this temperature so cooling wins first.",
-      "summary": "Avoid {{min}} - {{max}} RPM with a {{margin}} RPM margin",
-      "activeHint": "Current target {{rpm}} RPM is inside the sensitive range and will be avoided automatically",
-      "autoOnlyHint": "Only applies in smart control mode",
-      "revealButton": "Tune",
-      "hiddenHint": "Hidden by default. These are generic default values that must be tuned for your device. Do not enable if you are unsure.",
-      "confirmTitle": "Enable RPM avoidance tuning",
-      "confirmBody1": "All parameters below are generic defaults. They only make sense after tuning against your device’s measured noise.",
-      "confirmBody2": "If you are unsure what you need, do not enable this to avoid harming normal cooling.",
-      "confirmAccept": "I understand, show settings"
     },
     "schedule": {
       "title": "Time-based curves",
@@ -528,7 +597,7 @@
     },
     "history": {
       "detailsTitle": "Temperature and fan history details",
-      "detailsDescription": "The curve page keeps a 1-hour history overview for temperature, power, and fan trends.",
+      "detailsDescription": "The curve page keeps a configurable history window (1 hour by default) for temperature, power, and fan trends.",
       "saving": "Saving",
       "backgroundRecording": "Background recording",
       "emptyEnabled": "Background recording is enabled. Waiting for more temperature and fan samples.",
@@ -538,6 +607,20 @@
       "zoomHint": "Drag on the chart to select a time range",
       "powerTrend": "Power trend",
       "waitingMoreSamples": "1 sample recorded. Waiting for more data before drawing the trend chart.",
+      "retention": {
+        "label": "Keep",
+        "hours": "{{count}} h"
+      },
+      "timeline": {
+        "deviceConnected": "Device connected",
+        "deviceDisconnected": "Device disconnected",
+        "smartControlOn": "Smart cooling on",
+        "smartControlOff": "Smart cooling off",
+        "curveSwitched": "Fan curve switched",
+        "resumeFromSleep": "Resumed from sleep",
+        "systemSuspended": "System suspended",
+        "coreStarted": "Core service started"
+      },
       "series": {
         "cpu": "CPU",
         "gpu": "GPU",
@@ -567,7 +650,8 @@
         "noCpuPower": "No CPU power data yet",
         "noGpuPower": "No GPU power data yet",
         "noFanData": "No fan data yet"
-      }
+      },
+      "recordingGap": "Recording gap"
     },
     "profiles": {
       "title": "Curve profiles",
@@ -635,6 +719,91 @@
       "learningReset": "Learned offsets reset",
       "learningResetDescription": "The fan curve will now follow your configured values exactly",
       "resetFailed": "Reset failed"
+    },
+    "benefit": {
+      "title": "Cooling Benefit Test",
+      "entryDescription": "Measure what this cooler actually buys you at each speed: how many degrees, how many extra watts, and which component benefits most. Independent of learning mode.",
+      "entryButton": "Run test",
+      "entryBadge": "{{span}} RPM → {{effect}}",
+      "description": "Locks the cooler at each speed under one steady workload and samples only after temperatures settle, so the differences can be attributed to the cooler itself.",
+      "intro": "The test locks the cooler at {{steps}} speeds in turn, waiting for temperatures to settle before sampling each one — about {{minutes}} minutes in total. Start a sustained, steady workload first (a game, a render, or a stress test) and keep it running unchanged throughout; stopping it partway makes the results meaningless.",
+      "loadCheckTitle": "Load check",
+      "loadReady": "Load is ready. You can start.",
+      "loadWaiting": "Current power draw is too low. Start a sustained load of at least {{min}}W first, otherwise every fan speed gives the same temperature and nothing can be measured.",
+      "currentLoad": "Current load",
+      "loadLabelTitle": "Workload note (optional)",
+      "loadLabelDescription": "Record what you were running, for later reference. Results from different workloads are not directly comparable.",
+      "loadLabelPlaceholder": "e.g. Cyberpunk 2077, high preset",
+      "start": "Start test",
+      "retest": "Run again",
+      "stop": "Abort test",
+      "clear": "Clear report",
+      "runningStep": "Step {{index}}/{{total}} · {{rpm}} RPM",
+      "phaseSettling": "Waiting to settle",
+      "phaseSampling": "Sampling",
+      "settlingHint": "Waited {{seconds}}s, temperature spread {{range}}°C. Thermal mass takes time; sampling starts only once the temperature stops drifting.",
+      "samplingHint": "Collecting steady-state temperature and power at this speed.",
+      "keepLoadHint": "Keep the workload running unchanged — do not close the game or switch away. The fan returns to your previous control mode when the test finishes.",
+      "sweetSpotMark": "Sweet spot",
+      "series": {
+        "temp": "Temperature",
+        "power": "Total power",
+        "laptopFan": "Laptop fan",
+        "cpu": "CPU temperature",
+        "gpu": "GPU temperature"
+      },
+      "verdictTitle": "Verdict",
+      "regime": {
+        "thermal": "Thermally limited",
+        "power": "Power limited",
+        "mixed": "Cooler and faster",
+        "inconclusive": "No measurable benefit"
+      },
+      "regimeHint": {
+        "thermal": "Temperature is pinned at the limit, so the extra fan speed turns into higher sustained power — the benefit shows up as performance, not as a cooler machine.",
+        "power": "Power stays constant, so all the extra fan speed turns into lower temperatures — the benefit shows up as temperature and component life.",
+        "mixed": "Temperature dropped and power rose at the same time: under this workload the cooler makes the machine both cooler and faster.",
+        "inconclusive": "Neither temperature nor power changed meaningfully. The load may be too light, the machine may not be thermally constrained, or the cooler may not be seated properly."
+      },
+      "underLoad": "Workload: {{label}}",
+      "stats": {
+        "temp": "Temperature",
+        "power": "Power",
+        "laptopFan": "Laptop fan",
+        "sweetSpot": "Noise sweet spot",
+        "knee": "Benefit knee"
+      },
+      "perKilo": "Per 1000 RPM: {{temp}}°C temperature, {{power}}W power.",
+      "warningsTitle": "This result has reliability problems",
+      "warnings": {
+        "loadUnstable": "Power draw varied too much between steps, so the workload changed during the test. The temperature differences include load differences and cannot be attributed to the cooler.",
+        "loadTooLight": "The load was too light throughout to measure anything. Retest under a sustained heavy load.",
+        "notSettled": "Some steps were still drifting when sampled, so those readings are off their true steady-state values.",
+        "rpmUnreachable": "The fan could not reach some target speeds, so the high-speed steps were not actually measured.",
+        "fewSteps": "Too few valid steps to show a trend."
+      },
+      "sensorsTitle": "Per-component temperature change",
+      "sensorsDescription": "Change from the lowest to the highest speed. A whole-machine average would flatten a 12°C GPU hot-spot drop and a 2°C CPU drop into one meaningless number, so each is listed separately. Click any row to plot it in the temperature chart above.",
+      "measuredAt": "Measured {{date}}",
+      "errors": {
+        "idle": "Current draw is only {{watts}}W, below {{min}}W. Start a sustained load before running the test.",
+        "noPower": "CPU/GPU power cannot be read, so the cooling benefit test cannot run.",
+        "failed": "Test failed: {{message}}",
+        "restore": "Failed to restore the previous fan control mode — please check your fan settings.",
+        "disconnected": "No device connected; the test cannot start."
+      },
+      "sensorsCount": "{{count}} sensors",
+      "chartTemp": "Temperature vs speed",
+      "chartPower": "Total power vs speed",
+      "chartLaptopFan": "Laptop fan vs speed",
+      "sensorLimit": "At most {{count}} sensors can be compared at once — deselect one first",
+      "noSeriesSelected": "No sensor selected. Pick one from the list below to add it to the comparison.",
+      "export": "Export txt",
+      "exportDone": "Exported to {{path}}",
+      "exportFailed": "Export failed: {{message}}",
+      "exportHint": "Plain-text export with the raw per-sensor readings at every step plus the reasoning behind the verdict. Hand the file straight to an AI and ask how this machine should be set up, or whether a higher speed is worth it.",
+      "phaseSpinning": "Waiting for fan speed",
+      "spinningHint": "Waiting for the cooler to stabilise at the target speed (currently {{rpm}} RPM). Cooling that happens while the fan is still ramping is not this step’s steady state, so it has to reach speed first."
     }
   },
   "controlPanel": {
@@ -656,10 +825,30 @@
       "effectMode": "Effect mode",
       "animationSpeed": "Animation speed",
       "brightness": "Brightness",
-      "smartTempWarning": "In Smart Temp mode the device controls lighting automatically, so color and brightness cannot be adjusted manually.",
+      "smartTempWarning": "Smart temperature lighting uses the firmware’s built-in animations, switched by the computer’s highest temperature. You can customize the temperature bands and which animation each one uses, but the per-LED colors and brightness are decided by the firmware.",
       "colorLabel": "Color {{index}}",
       "applyHintConnected": "Takes effect immediately after applying",
-      "applyHintDisconnected": "Will apply automatically on next connection"
+      "applyHintDisconnected": "Will apply automatically on next connection",
+      "smartTemp": {
+        "bandsTitle": "Temperature bands",
+        "liveTemp": "Now {{temp}}°C",
+        "noTemp": "No temperature reading",
+        "fromZero": "From 0",
+        "rangeUpTo": "– {{temp}}°C",
+        "rangeAndAbove": "and above",
+        "addBand": "Add band",
+        "removeBand": "Remove this band",
+        "hysteresis": "Switch hysteresis",
+        "presetHint": "The built-in animations are a white highlight running along the strip; the hotter the preset, the faster it runs. Switching only changes runtime state and never writes the device’s flash.",
+        "preset1": "Built-in 1 · green flow (slow)",
+        "preset2": "Built-in 2 · yellow flow (medium)",
+        "preset3": "Built-in 3 · red flow (fast)",
+        "preset4": "Built-in 4 · solid red",
+        "preset5": "Built-in 5 · three-frame flow",
+        "dependsOnRuntimeProfile": "This preset’s color table depends on the device’s runtime profile byte (command 0x09): red-to-pink when it is 1, white-over-blue otherwise"
+      },
+      "previewLabel": "Strip preview",
+      "previewHint": "Runs the firmware’s own interpolation"
     },
     "fan": {
       "sectionTitle": "Fan control",
@@ -684,7 +873,7 @@
       "gpuMonitoringToggleAria": "Toggle GPU temperature monitoring",
       "gpuMonitoringDisabledToast": "GPU temperature monitoring disabled",
       "gpuMonitoringEnabledToast": "GPU temperature monitoring restored",
-      "gpuMonitoringDisabledHint": "GPU sensors are no longer polled (prevents the discrete GPU from being kept awake on hybrid laptops); the control baseline uses CPU temperature only.",
+      "gpuMonitoringDisabledHint": "GPU sensors are no longer polled (prevents the discrete GPU from being kept awake on hybrid laptops); the control baseline uses CPU temperature only, and the GPU card is hidden from the home page.",
       "gpuDevice": "GPU device",
       "gpuDeviceHintDetected": "Auto mode currently matched: {{model}}",
       "gpuDeviceHintAuto": "Auto mode will prefer the discrete GPU when possible.",
@@ -770,13 +959,79 @@
       "autoStartTitle": "Start with Windows",
       "autoStartDescription": "Run automatically when Windows starts",
       "autoStartTip": "Running as administrator avoids a UAC prompt each time",
+      "autoStartTitleLinux": "Start on login",
+      "autoStartDescriptionLinux": "Run automatically after you log in to the desktop (XDG autostart entry)",
+      "autoStartDescriptionMac": "Run automatically after you log in (LaunchAgent; manage it under System Settings → General → Login Items)",
+      "trayTitle": "System tray icon",
+      "trayDescription": "Show the tray icon in the taskbar notification area",
+      "trayTip": "Fan control keeps running in the background, but you have to relaunch the app to reopen this window",
+      "trayEnabledToast": "System tray icon shown",
+      "trayDisabledToast": "System tray icon hidden",
+      "trayDisabledHint": "Fan control keeps running; relaunch the app to reopen the window after closing it",
+      "trayToggleFailed": "Failed to toggle the system tray: {{error}}",
+      "quitAllAction": "Exit completely",
+      "quitAllTitle": "Exit THRM completely",
+      "quitAllConfirm": "Exit",
+      "quitAllDescription": "Closes the window and the background fan control service; the cooler returns to its default behaviour. With the tray icon hidden, this is the only way to exit.",
+      "quitAllFailed": "Failed to exit: {{error}}",
       "reconnectTitle": "Keep config after reconnect",
       "reconnectDescription": "Continue using the app configuration after reconnecting",
       "reconnectTip": "Recommended to prevent fallback to the device default mode after disconnects",
+      "suspendTurnOffTitle": "Turn off on sleep",
+      "suspendTurnOffDescription": "Stop the fan and lights when the system sleeps, then restore on wake",
+      "suspendTurnOffTip": "For PCs that keep Bluetooth on during sleep: saves power and noise while asleep, restores the previous state on wake",
+      "suspendTurnOffNeedThrm": "Requires THRM custom firmware v1 or later (flash it from the About page)",
+      "flydigi": {
+        "title": "Flydigi Space Station compatibility",
+        "description": "Stop the Flydigi background service from taking over the cooler",
+        "tip": "The Flydigi Space Station service runs as SYSTEM and keeps pushing fan and lighting commands to the cooler, fighting THRM for control. When enabled, THRM writes a security descriptor on the cooler device that only allows the current user, locking that service out. Flydigi's controller mapping, virtual keyboard/mouse and trigger features are unaffected. Requires administrator rights; turning it off restores everything.",
+        "statusServiceRunning": "The Flydigi Space Station service is running and may fight THRM for the cooler",
+        "statusServiceIdle": "Flydigi Space Station is installed; enable this to stop it taking over the cooler",
+        "statusNoDevice": "Enabled — will be applied automatically once a cooler connects",
+        "statusNeedsReconnect": "Written — takes effect after you reconnect the cooler or restart Windows",
+        "statusActive": "Active — the Flydigi service can no longer control the cooler",
+        "statusApplied": "Applied to {{applied}}/{{total}} device nodes",
+        "statusError": "Detection failed: {{error}}",
+        "toastEnabled": "Flydigi compatibility enabled",
+        "toastNeedsReconnect": "Enabled — reconnect the cooler or restart Windows to take effect",
+        "toastDisabled": "Flydigi compatibility disabled, device permissions restored",
+        "toastFailed": "Failed to change Flydigi compatibility: {{error}}"
+      },
+      "rtssTitle": "RTSS on-screen display",
+      "rtssDescription": "Shows the cooler's live fan speed in the RTSS overlay when enabled, below existing items by default.",
+      "rtssIntervalTitle": "RTSS refresh rate",
+      "rtssIntervalDescription": "Limits shared-memory updates without changing device sampling or fan-control responsiveness.",
+      "rtssPositionTitle": "Fan speed position (optional)",
+      "rtssPositionDescription": {
+        "intro": "To move it, adjust the position in THRM or use RTSS OverlayEditor. You can switch between them at any time.",
+        "anchor": "The default display needs no positioning layer. Configure one to drag the fan speed separately in OverlayEditor.",
+        "custom": "Use the arrow buttons or keyboard to move it without changing the RTSS layout."
+      },
+      "rtssPositionControls": "Adjust fan speed position",
+      "rtssMoveUp": "Move up",
+      "rtssMoveDown": "Move down",
+      "rtssMoveLeft": "Move left",
+      "rtssMoveRight": "Move right",
+      "rtssResetPosition": "Reset position",
+      "rtssPositionValue": "Position: X {{x}}, Y {{y}}",
+      "rtssPositionSaveFailed": "Failed to save the RTSS display position: {{error}}",
+      "rtssLayoutDetected": "Current layout: {{layout}}",
+      "rtssLayoutNotDetected": "The current RTSS layout was not detected",
+      "rtssRefreshLayoutStatus": "Refresh RTSS layout status",
+      "rtssAnchorReady": "Positioning layer configured; drag the fan speed position in OverlayEditor",
+      "rtssAnchorNotConfigured": "No positioning layer is configured. This does not affect the default display.",
+      "rtssCreateAnchor": "Configure positioning layer",
+      "rtssReviewAnchor": "Review positioning layer",
+      "rtssAnchorDialogTitle": "Configure RTSS positioning layer",
+      "rtssAnchorConfirm": "Close RTSS OverlayEditor first. THRM will back up the current layout before creating, marking, or moving a blank 1% positioning layer to the end.",
+      "rtssAnchorCurrentLayout": "Current layout: {{layout}}",
+      "rtssAnchorContinue": "Continue",
+      "rtssAnchorSuccessTitle": "Positioning layer configured",
+      "rtssAnchorSuccessDescription": "The layout backup has been saved. Use the following file if you need to restore it.",
+      "rtssAnchorBackupLabel": "Layout backup file",
+      "rtssBackupUnknown": "backup path unavailable",
       "blurTitle": "Window material",
-      "blurDescription": "Choose Acrylic, Mica, or Mica Alt. Changes take effect after restart.",
-      "suspendFanOffTitle": "Power off on sleep",
-      "suspendFanOffDescription": "When the system sleeps or hibernates, set the fan to 0 RPM and turn off the gear light and RGB."
+      "blurDescription": "Choose Acrylic, Mica, or Mica Alt. Changes take effect after restart."
     },
     "offline": {
       "message": "Device is not connected. Some features are unavailable."
@@ -914,6 +1169,16 @@
         "mica": "Mica",
         "tabbed": "Mica Alt",
         "off": "Off"
+      },
+      "rtssInterval": {
+        "250": "250 ms",
+        "500": "500 ms",
+        "1000": "1 second",
+        "2000": "2 seconds"
+      },
+      "rtssPositionMode": {
+        "anchor": "Adjust in RTSS",
+        "custom": "Adjust in THRM"
       }
     }
   }

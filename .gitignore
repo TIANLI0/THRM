@@ -5,6 +5,10 @@ build/stage
 build/release-context
 build/thrm
 build/thrm-core
+/pkg/
+/src/
+/*.pkg.tar.*
+/.SRCINFO
 node_modules
 frontend/dist
 __pycache__/
@@ -13,3 +17,15 @@ bridge/TempBridge/obj
 bridge/TempBridge/bin
 temp/LibreHardwareMonitor/
 *.syso
+
+# 厂商固件镜像与反汇编产物：仅本地分析用，不随仓库分发。
+# 固件为飞智版权内容，反汇编体积大且非构建所需；协议结论见 docs/bs2pro-ota-ble-commands.md。
+ota/
+
+# Wails v3 构建中间产物（syso 资源文件已由上方规则忽略）
+build/.wails
+.task
+build/windows/installer/MicrosoftEdgeWebview2Setup.exe
+# NSIS 时代由 Taskfile 渲染的文件，安装程序改用 FluentSetup 后已不再生成。
+build/windows/installer/wails_tools.nsh
+# frontend/bindings 是 wails3 generate bindings 的产物，但刻意提交到仓库（CI 校验其为最新），不要忽略。
