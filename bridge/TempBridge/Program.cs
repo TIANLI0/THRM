@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -9,6 +10,7 @@ using System.ServiceProcess;
 using System.Text;
 using System.Threading;
 using LibreHardwareMonitor.Hardware;
+using LibreHardwareMonitor.Hardware.Gpu;
 using LibreHardwareMonitor.PawnIo;
 using Newtonsoft.Json;
 
@@ -158,15 +160,15 @@ namespace THRM.TempBridge
         }
     }
 
-    internal class GpuPowerStateGate
+    internal sealed class GpuPowerStateGate
     {
         private const uint CR_SUCCESS = 0;
         private const uint DIGCF_PRESENT = 0x00000002;
+        private const int ERROR_NO_MORE_ITEMS = 259;
+        private const uint DEVPROP_TYPE_BINARY = 0x00001003;
         private const int PowerDeviceD3 = 4;
-        private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(2);
-        private readonly object _sync = new object();
-        private DateTime _lastCheckUtc = DateTime.MinValue;
-        private bool _cachedAsleep;
+        private readonly HashSet<string> _sleepingDevices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _allNvidiaAsleep;
 
         private static readonly Guid GuidDevClassDisplay =
             new Guid("4D36E968-E325-11CE-BFC1-08002BE10318");
@@ -190,15 +192,15 @@ namespace THRM.TempBridge
             public uint pid;
         }
 
-        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern IntPtr SetupDiGetClassDevsW(
             ref Guid classGuid, IntPtr enumerator, IntPtr hwndParent, uint flags);
 
-        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [DllImport("setupapi.dll", ExactSpelling = true, SetLastError = true)]
         private static extern bool SetupDiEnumDeviceInfo(
             IntPtr deviceInfoSet, uint memberIndex, ref SP_DEVINFO_DATA deviceInfoData);
 
-        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern bool SetupDiGetDeviceInstanceIdW(
             IntPtr deviceInfoSet, ref SP_DEVINFO_DATA deviceInfoData,
             StringBuilder deviceInstanceId, uint deviceInstanceIdSize, out uint requiredSize);
@@ -206,40 +208,46 @@ namespace THRM.TempBridge
         [DllImport("setupapi.dll", SetLastError = true)]
         private static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
 
-        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Get_DevNode_PropertyW")]
+        [DllImport("cfgmgr32.dll", ExactSpelling = true)]
         private static extern uint CM_Get_DevNode_PropertyW(
             uint devInst, ref DEVPROPKEY propertyKey, out uint propertyType,
             IntPtr propertyBuffer, ref uint propertyBufferSize, uint ulFlags);
 
-        public bool IsNvidiaAsleep()
+        public static GpuPowerStateGate Capture(IComputer computer)
         {
-            lock (_sync)
+            var powerState = new GpuPowerStateGate();
+            if (computer.Hardware.Any(hardware => hardware.HardwareType == HardwareType.GpuNvidia))
             {
-                DateTime now = DateTime.UtcNow;
-                if (_lastCheckUtc != DateTime.MinValue && now - _lastCheckUtc < CacheTtl)
-                {
-                    return _cachedAsleep;
-                }
-
-                _cachedAsleep = QueryAllNvidiaInD3();
-                _lastCheckUtc = now;
-                return _cachedAsleep;
+                powerState.ReadSleepingDevices();
             }
+            return powerState;
         }
 
-        private static bool QueryAllNvidiaInD3()
+        public bool ShouldSkip(IHardware hardware)
+        {
+            if (hardware.HardwareType != HardwareType.GpuNvidia)
+            {
+                return false;
+            }
+
+            string deviceId = (hardware as GenericGpu)?.DeviceId;
+            return string.IsNullOrEmpty(deviceId) ? _allNvidiaAsleep : _sleepingDevices.Contains(deviceId);
+        }
+
+        private void ReadSleepingDevices()
         {
             Guid classGuid = GuidDevClassDisplay;
             IntPtr infoSet = SetupDiGetClassDevsW(
                 ref classGuid, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT);
             if (infoSet == IntPtr.Zero || infoSet == new IntPtr(-1))
             {
-                return false;
+                return;
             }
 
             try
             {
-                bool foundNvidia = false;
+                bool allNvidiaAsleep = true;
+                var instanceId = new StringBuilder(256);
                 var devInfo = new SP_DEVINFO_DATA
                 {
                     cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA))
@@ -247,25 +255,31 @@ namespace THRM.TempBridge
 
                 for (uint index = 0; SetupDiEnumDeviceInfo(infoSet, index, ref devInfo); index++)
                 {
-                    var instanceId = new StringBuilder(1024);
+                    instanceId.Clear();
                     if (!SetupDiGetDeviceInstanceIdW(infoSet, ref devInfo, instanceId,
-                            (uint)instanceId.Capacity, out uint requiredSize))
+                            (uint)instanceId.Capacity, out _))
                     {
+                        allNvidiaAsleep = false;
                         continue;
                     }
-                    if (instanceId.ToString().IndexOf("VEN_10DE", StringComparison.OrdinalIgnoreCase) < 0)
+                    string deviceId = instanceId.ToString();
+                    if (!deviceId.StartsWith(@"PCI\VEN_10DE&", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
 
-                    foundNvidia = true;
-                    if (ReadDevicePowerState(devInfo.DevInst) != PowerDeviceD3)
+                    if (ReadDevicePowerState(devInfo.DevInst) == PowerDeviceD3)
                     {
-                        return false;
+                        _sleepingDevices.Add(deviceId);
+                    }
+                    else
+                    {
+                        allNvidiaAsleep = false;
                     }
                 }
 
-                return foundNvidia;
+                _allNvidiaAsleep = Marshal.GetLastWin32Error() == ERROR_NO_MORE_ITEMS &&
+                                   allNvidiaAsleep && _sleepingDevices.Count > 0;
             }
             finally
             {
@@ -287,7 +301,7 @@ namespace THRM.TempBridge
             {
                 uint cr = CM_Get_DevNode_PropertyW(devInst, ref key, out propertyType,
                     buffer, ref bufferSize, 0);
-                if (cr != CR_SUCCESS || bufferSize < 8)
+                if (cr != CR_SUCCESS || propertyType != DEVPROP_TYPE_BINARY || bufferSize < 8)
                 {
                     return -1;
                 }
@@ -361,9 +375,6 @@ namespace THRM.TempBridge
             "CPU 温度依赖 PawnIO 驱动读取，请在 THRM 内点击“重装 PawnIO”（应用已自带安装包），完成后重启 THRM；" +
             "若仍不可用，请关闭可能独占硬件传感器的其它监控软件（如 HWiNFO、AIDA64、Armoury Crate、LenovoLegionToolkit）后重试";
         private static Computer computer;
-        private static readonly GpuPowerStateGate gpuPowerGate = new GpuPowerStateGate();
-        private static readonly UpdateVisitor updateVisitor = new UpdateVisitor(
-            hardware => hardware.HardwareType == HardwareType.GpuNvidia && gpuPowerGate.IsNvidiaAsleep());
         // 是否启用 GPU 硬件监控。停用时 LibreHardwareMonitor 完全不初始化 GPU
         // 子系统（NVAPI/NVML 等），避免混合显卡笔记本的独显被轮询唤醒。
         private static bool gpuMonitoringEnabled = true;
@@ -788,7 +799,8 @@ namespace THRM.TempBridge
                     };
 
                     computer.Open();
-                    computer.Accept(updateVisitor);
+                    var powerState = GpuPowerStateGate.Capture(computer);
+                    computer.Accept(new UpdateVisitor(powerState.ShouldSkip));
 
                     // Verify we can actually read at least one temperature
                     if (HasAnyTemperatureSensor(computer))
@@ -1209,7 +1221,9 @@ namespace THRM.TempBridge
                     // 自动选择要比较各 GPU 当前是否带有效温度传感器，GUI 的设备列表也要
                     // 显示每块 GPU 的读数，这两种情况仍刷新全部 GPU。
                     IHardware onlyGpu = selection.Compact ? FindSelectedGpuHardware(selection.GpuDevice) : null;
-                    UpdateHardware(onlyGpu);
+                    // 本轮刷新和取值共享电源状态，避免把跳过刷新的旧值当作新读数。
+                    var powerState = GpuPowerStateGate.Capture(computer);
+                    UpdateHardware(onlyGpu, new UpdateVisitor(powerState.ShouldSkip));
 
                     foreach (IHardware hardware in computer.Hardware)
                     {
@@ -1237,9 +1251,7 @@ namespace THRM.TempBridge
                         {
                             var sensors = new System.Collections.Generic.List<TemperatureSensor>();
                             var powerSensors = new System.Collections.Generic.List<PowerSensor>();
-                            bool nvidiaAsleep = hardware.HardwareType == HardwareType.GpuNvidia &&
-                                                gpuPowerGate.IsNvidiaAsleep();
-                            if (!nvidiaAsleep)
+                            if (!powerState.ShouldSkip(hardware))
                             {
                                 CollectTemperatureSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, sensors);
                                 CollectPowerSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, powerSensors, MaxPlausibleGpuPowerWatts(hardware.Name));
@@ -1278,16 +1290,6 @@ namespace THRM.TempBridge
             var gpuSensors = selectedGpu != null ? selectedGpu.Sensors : new System.Collections.Generic.List<TemperatureSensor>();
             var gpuPowerSensors = selectedGpu != null ? selectedGpu.PowerSensors : new System.Collections.Generic.List<PowerSensor>();
             gpuModel = selectedGpu != null ? selectedGpu.Model : string.Empty;
-
-            if (gpuPowerGate.IsNvidiaAsleep() && gpuSensors.Count == 0)
-            {
-                gpuSensors.Add(new TemperatureSensor
-                {
-                    Key = "gpu/nvidia/d3",
-                    Name = "GPU Core",
-                    Value = 0,
-                });
-            }
 
             // "Windows" 曾用于匹配已移除的 "Windows Thermal Zone" 兜底传感器，不再需要。
             int cpuTemp = SelectTemperature(cpuSensors, selection.CpuSensor, new[] { "Average", "Package", "Tctl", "Tdie", "Core" });
@@ -1387,7 +1389,7 @@ namespace THRM.TempBridge
 
         // UpdateHardware 刷新传感器读数。onlyGpu 为 null 时与 computer.Accept(updateVisitor)
         // 完全相同；否则跳过其余 GPU（它们的读数在本次结果里不会被用到）。
-        static void UpdateHardware(IHardware onlyGpu)
+        static void UpdateHardware(IHardware onlyGpu, UpdateVisitor updateVisitor)
         {
             if (onlyGpu == null)
             {
