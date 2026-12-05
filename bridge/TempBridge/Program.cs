@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -8,9 +9,10 @@ using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using System.Text;
 using System.Threading;
-using Newtonsoft.Json;
 using LibreHardwareMonitor.Hardware;
+using LibreHardwareMonitor.Hardware.Gpu;
 using LibreHardwareMonitor.PawnIo;
+using Newtonsoft.Json;
 
 namespace THRM.TempBridge
 {
@@ -158,8 +160,170 @@ namespace THRM.TempBridge
         }
     }
 
+    internal sealed class GpuPowerStateGate
+    {
+        private const uint CR_SUCCESS = 0;
+        private const uint DIGCF_PRESENT = 0x00000002;
+        private const int ERROR_NO_MORE_ITEMS = 259;
+        private const uint DEVPROP_TYPE_BINARY = 0x00001003;
+        private const int PowerDeviceD3 = 4;
+        private readonly HashSet<string> _sleepingDevices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _allNvidiaAsleep;
+
+        private static readonly Guid GuidDevClassDisplay =
+            new Guid("4D36E968-E325-11CE-BFC1-08002BE10318");
+        private static readonly Guid DevpropkeyDevicePowerDataFmtid =
+            new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0");
+        private const uint DevpropkeyDevicePowerDataPid = 32;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SP_DEVINFO_DATA
+        {
+            public uint cbSize;
+            public Guid ClassGuid;
+            public uint DevInst;
+            public IntPtr Reserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DEVPROPKEY
+        {
+            public Guid fmtid;
+            public uint pid;
+        }
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern IntPtr SetupDiGetClassDevsW(
+            ref Guid classGuid, IntPtr enumerator, IntPtr hwndParent, uint flags);
+
+        [DllImport("setupapi.dll", ExactSpelling = true, SetLastError = true)]
+        private static extern bool SetupDiEnumDeviceInfo(
+            IntPtr deviceInfoSet, uint memberIndex, ref SP_DEVINFO_DATA deviceInfoData);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern bool SetupDiGetDeviceInstanceIdW(
+            IntPtr deviceInfoSet, ref SP_DEVINFO_DATA deviceInfoData,
+            StringBuilder deviceInstanceId, uint deviceInstanceIdSize, out uint requiredSize);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
+
+        [DllImport("cfgmgr32.dll", ExactSpelling = true)]
+        private static extern uint CM_Get_DevNode_PropertyW(
+            uint devInst, ref DEVPROPKEY propertyKey, out uint propertyType,
+            IntPtr propertyBuffer, ref uint propertyBufferSize, uint ulFlags);
+
+        public static GpuPowerStateGate Capture(IComputer computer)
+        {
+            var powerState = new GpuPowerStateGate();
+            if (computer.Hardware.Any(hardware => hardware.HardwareType == HardwareType.GpuNvidia))
+            {
+                powerState.ReadSleepingDevices();
+            }
+            return powerState;
+        }
+
+        public bool ShouldSkip(IHardware hardware)
+        {
+            if (hardware.HardwareType != HardwareType.GpuNvidia)
+            {
+                return false;
+            }
+
+            string deviceId = (hardware as GenericGpu)?.DeviceId;
+            return string.IsNullOrEmpty(deviceId) ? _allNvidiaAsleep : _sleepingDevices.Contains(deviceId);
+        }
+
+        private void ReadSleepingDevices()
+        {
+            Guid classGuid = GuidDevClassDisplay;
+            IntPtr infoSet = SetupDiGetClassDevsW(
+                ref classGuid, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT);
+            if (infoSet == IntPtr.Zero || infoSet == new IntPtr(-1))
+            {
+                return;
+            }
+
+            try
+            {
+                bool allNvidiaAsleep = true;
+                var instanceId = new StringBuilder(256);
+                var devInfo = new SP_DEVINFO_DATA
+                {
+                    cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA))
+                };
+
+                for (uint index = 0; SetupDiEnumDeviceInfo(infoSet, index, ref devInfo); index++)
+                {
+                    instanceId.Clear();
+                    if (!SetupDiGetDeviceInstanceIdW(infoSet, ref devInfo, instanceId,
+                            (uint)instanceId.Capacity, out _))
+                    {
+                        allNvidiaAsleep = false;
+                        continue;
+                    }
+                    string deviceId = instanceId.ToString();
+                    if (!deviceId.StartsWith(@"PCI\VEN_10DE&", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (ReadDevicePowerState(devInfo.DevInst) == PowerDeviceD3)
+                    {
+                        _sleepingDevices.Add(deviceId);
+                    }
+                    else
+                    {
+                        allNvidiaAsleep = false;
+                    }
+                }
+
+                _allNvidiaAsleep = Marshal.GetLastWin32Error() == ERROR_NO_MORE_ITEMS &&
+                                   allNvidiaAsleep && _sleepingDevices.Count > 0;
+            }
+            finally
+            {
+                SetupDiDestroyDeviceInfoList(infoSet);
+            }
+        }
+
+        private static int ReadDevicePowerState(uint devInst)
+        {
+            var key = new DEVPROPKEY
+            {
+                fmtid = DevpropkeyDevicePowerDataFmtid,
+                pid = DevpropkeyDevicePowerDataPid
+            };
+            uint propertyType;
+            uint bufferSize = 256;
+            IntPtr buffer = Marshal.AllocHGlobal((int)bufferSize);
+            try
+            {
+                uint cr = CM_Get_DevNode_PropertyW(devInst, ref key, out propertyType,
+                    buffer, ref bufferSize, 0);
+                if (cr != CR_SUCCESS || propertyType != DEVPROP_TYPE_BINARY || bufferSize < 8)
+                {
+                    return -1;
+                }
+
+                return Marshal.ReadInt32(buffer, 4);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+    }
+
     public class UpdateVisitor : IVisitor
     {
+        private readonly Func<IHardware, bool> _shouldSkip;
+
+        public UpdateVisitor(Func<IHardware, bool> shouldSkip)
+        {
+            _shouldSkip = shouldSkip;
+        }
+
         public void VisitComputer(IComputer computer)
         {
             computer.Traverse(this);
@@ -167,6 +331,11 @@ namespace THRM.TempBridge
 
         public void VisitHardware(IHardware hardware)
         {
+            if (_shouldSkip != null && _shouldSkip(hardware))
+            {
+                return;
+            }
+
             hardware.Update();
             foreach (IHardware subHardware in hardware.SubHardware)
                 subHardware.Accept(this);
@@ -206,9 +375,6 @@ namespace THRM.TempBridge
             "CPU 温度依赖 PawnIO 驱动读取，请在 THRM 内点击“重装 PawnIO”（应用已自带安装包），完成后重启 THRM；" +
             "若仍不可用，请关闭可能独占硬件传感器的其它监控软件（如 HWiNFO、AIDA64、Armoury Crate、LenovoLegionToolkit）后重试";
         private static Computer computer;
-        // UpdateVisitor 是无状态的，且所有遍历都在 lockObject 之下串行执行，
-        // 因此整个进程共用一个实例即可，不必每次采样都新建。
-        private static readonly UpdateVisitor updateVisitor = new UpdateVisitor();
         // 是否启用 GPU 硬件监控。停用时 LibreHardwareMonitor 完全不初始化 GPU
         // 子系统（NVAPI/NVML 等），避免混合显卡笔记本的独显被轮询唤醒。
         private static bool gpuMonitoringEnabled = true;
@@ -633,7 +799,8 @@ namespace THRM.TempBridge
                     };
 
                     computer.Open();
-                    computer.Accept(updateVisitor);
+                    var powerState = GpuPowerStateGate.Capture(computer);
+                    computer.Accept(new UpdateVisitor(powerState.ShouldSkip));
 
                     // Verify we can actually read at least one temperature
                     if (HasAnyTemperatureSensor(computer))
@@ -1054,7 +1221,9 @@ namespace THRM.TempBridge
                     // 自动选择要比较各 GPU 当前是否带有效温度传感器，GUI 的设备列表也要
                     // 显示每块 GPU 的读数，这两种情况仍刷新全部 GPU。
                     IHardware onlyGpu = selection.Compact ? FindSelectedGpuHardware(selection.GpuDevice) : null;
-                    UpdateHardware(onlyGpu);
+                    // 本轮刷新和取值共享电源状态，避免把跳过刷新的旧值当作新读数。
+                    var powerState = GpuPowerStateGate.Capture(computer);
+                    UpdateHardware(onlyGpu, new UpdateVisitor(powerState.ShouldSkip));
 
                     foreach (IHardware hardware in computer.Hardware)
                     {
@@ -1082,8 +1251,11 @@ namespace THRM.TempBridge
                         {
                             var sensors = new System.Collections.Generic.List<TemperatureSensor>();
                             var powerSensors = new System.Collections.Generic.List<PowerSensor>();
-                            CollectTemperatureSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, sensors);
-                            CollectPowerSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, powerSensors, MaxPlausibleGpuPowerWatts(hardware.Name));
+                            if (!powerState.ShouldSkip(hardware))
+                            {
+                                CollectTemperatureSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, sensors);
+                                CollectPowerSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, powerSensors, MaxPlausibleGpuPowerWatts(hardware.Name));
+                            }
                             gpuCandidates.Add(new GpuCandidate
                             {
                                 Key = BuildGpuDeviceKey(hardware, gpuIndex),
@@ -1217,7 +1389,7 @@ namespace THRM.TempBridge
 
         // UpdateHardware 刷新传感器读数。onlyGpu 为 null 时与 computer.Accept(updateVisitor)
         // 完全相同；否则跳过其余 GPU（它们的读数在本次结果里不会被用到）。
-        static void UpdateHardware(IHardware onlyGpu)
+        static void UpdateHardware(IHardware onlyGpu, UpdateVisitor updateVisitor)
         {
             if (onlyGpu == null)
             {
@@ -1311,7 +1483,7 @@ namespace THRM.TempBridge
                     InitializeHardwareMonitor();
                 }
 
-	                var result = GetTemperatureDataUnsafe(selection);
+                var result = GetTemperatureDataUnsafe(selection);
 
                 if (!result.Success || (result.CpuTemp == 0 && result.GpuTemp == 0))
                 {
@@ -1377,38 +1549,38 @@ namespace THRM.TempBridge
 
         static void CollectTemperatureSensors(IHardware hardware, string devicePrefix, string keyPath, string displayPath, System.Collections.Generic.List<TemperatureSensor> sensors)
         {
-                foreach (ISensor sensor in hardware.Sensors)
+            foreach (ISensor sensor in hardware.Sensors)
+            {
+                if (sensor.SensorType != SensorType.Temperature || !sensor.Value.HasValue)
                 {
-                    if (sensor.SensorType != SensorType.Temperature || !sensor.Value.HasValue)
-                    {
-                        continue;
-                    }
-
-                    int temp = (int)Math.Round(sensor.Value.Value);
-                    if (temp <= 0 || temp >= 150)
-                    {
-                        continue;
-                    }
-
-                    string sensorPath = string.IsNullOrEmpty(keyPath) ? sensor.Name : keyPath + "/" + sensor.Name;
-                    sensors.Add(new TemperatureSensor
-                    {
-                        Key = devicePrefix + "/" + sensorPath,
-                        Name = string.IsNullOrEmpty(displayPath) ? sensor.Name : displayPath + " / " + sensor.Name,
-                        Value = temp,
-                    });
+                    continue;
                 }
 
-                foreach (IHardware subHardware in hardware.SubHardware)
+                int temp = (int)Math.Round(sensor.Value.Value);
+                if (temp <= 0 || temp >= 150)
                 {
-                    string subKeyPath = string.IsNullOrEmpty(keyPath)
-                        ? (subHardware.Name ?? string.Empty)
-                        : keyPath + "/" + (subHardware.Name ?? string.Empty);
-                    string subDisplayPath = string.IsNullOrEmpty(displayPath)
-                        ? (subHardware.Name ?? string.Empty)
-                        : displayPath + " / " + (subHardware.Name ?? string.Empty);
-                    CollectTemperatureSensors(subHardware, devicePrefix, subKeyPath, subDisplayPath, sensors);
+                    continue;
                 }
+
+                string sensorPath = string.IsNullOrEmpty(keyPath) ? sensor.Name : keyPath + "/" + sensor.Name;
+                sensors.Add(new TemperatureSensor
+                {
+                    Key = devicePrefix + "/" + sensorPath,
+                    Name = string.IsNullOrEmpty(displayPath) ? sensor.Name : displayPath + " / " + sensor.Name,
+                    Value = temp,
+                });
+            }
+
+            foreach (IHardware subHardware in hardware.SubHardware)
+            {
+                string subKeyPath = string.IsNullOrEmpty(keyPath)
+                    ? (subHardware.Name ?? string.Empty)
+                    : keyPath + "/" + (subHardware.Name ?? string.Empty);
+                string subDisplayPath = string.IsNullOrEmpty(displayPath)
+                    ? (subHardware.Name ?? string.Empty)
+                    : displayPath + " / " + (subHardware.Name ?? string.Empty);
+                CollectTemperatureSensors(subHardware, devicePrefix, subKeyPath, subDisplayPath, sensors);
+            }
         }
 
         // 读数上限只用来剔除物理上不可能的值，不是功耗墙。
@@ -1471,32 +1643,32 @@ namespace THRM.TempBridge
 
         static int SelectTemperature(System.Collections.Generic.IReadOnlyList<TemperatureSensor> sensors, string selectedKey, string[] preferredSensorNames)
         {
-                if (sensors == null || sensors.Count == 0)
+            if (sensors == null || sensors.Count == 0)
             {
-                    return 0;
+                return 0;
             }
 
-                if (!string.Equals(selectedKey, "auto", StringComparison.OrdinalIgnoreCase))
-                {
-                    foreach (var sensor in sensors)
-                    {
-                        if (string.Equals(sensor.Key, selectedKey, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return sensor.Value;
-                        }
-                    }
-                }
-
+            if (!string.Equals(selectedKey, "auto", StringComparison.OrdinalIgnoreCase))
+            {
                 foreach (var sensor in sensors)
                 {
-                    if (ContainsAnyKeyword(sensor.Name, preferredSensorNames))
+                    if (string.Equals(sensor.Key, selectedKey, StringComparison.OrdinalIgnoreCase))
                     {
                         return sensor.Value;
                     }
                 }
-
-                return sensors[0].Value;
             }
+
+            foreach (var sensor in sensors)
+            {
+                if (ContainsAnyKeyword(sensor.Name, preferredSensorNames))
+                {
+                    return sensor.Value;
+                }
+            }
+
+            return sensors[0].Value;
+        }
 
         static double SelectPower(System.Collections.Generic.IReadOnlyList<PowerSensor> sensors, string[] preferredSensorNames, bool allowFallbackToFirst)
         {
@@ -1547,18 +1719,18 @@ namespace THRM.TempBridge
                 return null;
             }
 
-                if (!string.Equals(selectedDeviceKey, "auto", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(selectedDeviceKey, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var candidate in candidates)
                 {
-                    foreach (var candidate in candidates)
+                    if (candidate != null && string.Equals(candidate.Key, selectedDeviceKey, StringComparison.OrdinalIgnoreCase))
                     {
-                        if (candidate != null && string.Equals(candidate.Key, selectedDeviceKey, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return candidate;
-                        }
+                        return candidate;
                     }
                 }
+            }
 
-                if (!string.Equals(selectedSensorKey, "auto", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(selectedSensorKey, "auto", StringComparison.OrdinalIgnoreCase))
             {
                 foreach (var candidate in candidates)
                 {
@@ -1569,7 +1741,7 @@ namespace THRM.TempBridge
 
                     foreach (var sensor in candidate.Sensors)
                     {
-                            if (string.Equals(sensor.Key, selectedSensorKey, StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(sensor.Key, selectedSensorKey, StringComparison.OrdinalIgnoreCase))
                         {
                             return candidate;
                         }
@@ -1604,27 +1776,27 @@ namespace THRM.TempBridge
             return bestWithSensors ?? bestFallback;
         }
 
-            static string BuildGpuDeviceKey(IHardware hardware, int index)
-            {
-                string vendor = GetGpuVendor(hardware.HardwareType);
-                string name = hardware != null && !string.IsNullOrWhiteSpace(hardware.Name) ? hardware.Name.Trim() : "gpu";
-                return string.Format("{0}:{1}:{2}", vendor, index, name);
-            }
+        static string BuildGpuDeviceKey(IHardware hardware, int index)
+        {
+            string vendor = GetGpuVendor(hardware.HardwareType);
+            string name = hardware != null && !string.IsNullOrWhiteSpace(hardware.Name) ? hardware.Name.Trim() : "gpu";
+            return string.Format("{0}:{1}:{2}", vendor, index, name);
+        }
 
-            static string GetGpuVendor(HardwareType hardwareType)
+        static string GetGpuVendor(HardwareType hardwareType)
+        {
+            switch (hardwareType)
             {
-                switch (hardwareType)
-                {
-                    case HardwareType.GpuNvidia:
-                        return "nvidia";
-                    case HardwareType.GpuAmd:
-                        return "amd";
-                    case HardwareType.GpuIntel:
-                        return "intel";
-                    default:
-                        return "gpu";
-                }
+                case HardwareType.GpuNvidia:
+                    return "nvidia";
+                case HardwareType.GpuAmd:
+                    return "amd";
+                case HardwareType.GpuIntel:
+                    return "intel";
+                default:
+                    return "gpu";
             }
+        }
 
         static int CompareGpuCandidate(GpuCandidate left, GpuCandidate right)
         {
@@ -1660,17 +1832,17 @@ namespace THRM.TempBridge
             }
         }
 
-            static int ResolveControlTemp(int cpuTemp, int gpuTemp, string source)
+        static int ResolveControlTemp(int cpuTemp, int gpuTemp, string source)
+        {
+            switch (NormalizeTempSource(source))
             {
-                switch (NormalizeTempSource(source))
-                {
-                    case "cpu":
-                        return cpuTemp;
-                    case "gpu":
-                        return gpuTemp;
-                    default:
-                        return Math.Max(cpuTemp, gpuTemp);
-                }
+                case "cpu":
+                    return cpuTemp;
+                case "gpu":
+                    return gpuTemp;
+                default:
+                    return Math.Max(cpuTemp, gpuTemp);
+            }
         }
 
         static bool ContainsAnyKeyword(string source, string[] keywords)
