@@ -381,7 +381,7 @@ func (a *CoreApp) toggleCurveProfileByHotkey() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return coremsg.Tf(coremsg.HotkeyCurveSwitched, profile.Name), nil
+	return coremsg.Tf(coremsg.HotkeyCurveSwitched, curveDisplayName(profile.Name)), nil
 }
 
 func (a *CoreApp) toggleAutoControlByHotkey() (string, error) {

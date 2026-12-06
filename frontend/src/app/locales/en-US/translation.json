@@ -1193,5 +1193,101 @@
         "custom": "Adjust in THRM"
       }
     }
+  },
+  "backendMessages": {
+    "bridge": {
+      "starting": "Temperature bridge is starting up...",
+      "held": "Temperature bridge paused (maintaining temperature driver)",
+      "stopping": "Temperature bridge is stopping",
+      "noValidTemp": "Temperature bridge returned no valid readings (CPU/GPU both 0). Click \"Reinstall PawnIO\" in THRM (bundled installer) and restart THRM; if it still fails, close other monitoring tools that may lock hardware sensors.",
+      "readFailed": "Failed to read CPU/GPU temperature. Click \"Reinstall PawnIO\" in THRM (bundled installer) and restart THRM; if it still fails, close other monitoring tools that may lock hardware sensors.",
+      "cpuTempReadFailed": "CPU temperature unavailable. CPU temperature requires the PawnIO driver — click \"Reinstall PawnIO\" in THRM and restart THRM; if it still fails, close other hardware monitors (such as HWiNFO, AIDA64, Armoury Crate, LenovoLegionToolkit) and retry.",
+      "cpuTempReadFailedWithDetail": "CPU temperature unavailable (hardware monitor: {{detail}}). CPU temperature requires the PawnIO driver — click \"Reinstall PawnIO\" in THRM and restart THRM; if it still fails, close other hardware monitors (such as HWiNFO, AIDA64, Armoury Crate, LenovoLegionToolkit) and retry.",
+      "tempReadFailed": "No valid CPU/GPU temperature readings. Click \"Reinstall PawnIO\" in THRM and restart THRM; if it still fails, close other hardware monitoring tools and retry.",
+      "tempReadFailedWithDetail": "No valid CPU/GPU temperature readings (hardware monitor: {{detail}}). Click \"Reinstall PawnIO\" in THRM and restart THRM; if it still fails, close other hardware monitoring tools and retry.",
+      "reinitializing": "Repeated read failures; reinitializing temperature monitoring and refreshing hardware handles...",
+      "consecutiveFailures": "No valid CPU/GPU temperature readings ({{count}}/{{limit}} consecutive failures; temperature monitoring will automatically reinitialize at the threshold)",
+      "emptyResponse": "Temperature bridge returned an empty response",
+      "notConnected": "Temperature bridge is not connected",
+      "outputClosed": "Temperature bridge output stream closed",
+      "exitedBeforeHandshake": "Temperature bridge exited before completing startup handshake",
+      "startTimeout": "Timed out waiting for temperature bridge startup ({{timeout}})",
+      "startFailed": "Failed to start temperature bridge",
+      "startFailedWithDetail": "Failed to start temperature bridge: {{detail}}",
+      "commFailedWithDetail": "Temperature bridge communication failed: {{detail}}",
+      "commandTimeout": "Temperature bridge command {{command}} timed out ({{timeout}})",
+      "noSensorsFound": "LibreHardwareMonitor found no valid temperature sensors"
+    },
+    "core": {
+      "startOrProbeFailed": "Failed to start or reach Core service",
+      "pingFailed": "Core service ping returned an unexpected response",
+      "notRunningAndStartFailed": "Core service is not running and failed to start",
+      "notConnected": "Not connected to Core service: {{detail}}",
+      "disconnectedRestartFailed": "Core service disconnected and failed to restart: {{detail}}",
+      "reconnectFailed": "Failed to reconnect to Core service: {{detail}}",
+      "internalError": "Core service internal error: {{detail}}",
+      "guiShuttingDown": "GUI is exiting; requests to Core service stopped"
+    },
+    "ipc": {
+      "timeout": "Timed out waiting for Core service IPC response",
+      "disconnected": "IPC connection to Core service was closed",
+      "notConnected": "Not connected to Core service",
+      "connectFailed": "Failed to connect to Core service IPC: {{detail}}",
+      "sendFailed": "Failed to send request to Core service: {{detail}}"
+    },
+    "device": {
+      "notReadyOrSuspended": "Device is not ready or is currently suspended",
+      "connectCancelled": "Connection attempt was cancelled",
+      "readyTimeout": "Device readiness timed out without a valid status frame",
+      "debugModeRequired": "Please enable Debug Mode first",
+      "customRpmRejected": "Firmware rejected the custom RPM setting",
+      "customRpmRange": "Custom speed must be between 0 and 5000 RPM",
+      "restoreManualGearFailed": "Failed to restore manual gear",
+      "legionOnly": "Lenovo Legion Fn+Q is only supported on Legion devices"
+    },
+    "curve": {
+      "notFound": "Fan curve profile not found",
+      "keepAtLeastOne": "At least one fan curve profile must be kept",
+      "importEmpty": "No usable fan curve profiles found in imported data",
+      "noneAvailable": "No fan curve profiles available",
+      "autoBlockedByCustomRpm": "Cannot enable Smart Control while Custom RPM mode is active"
+    },
+    "autostart": {
+      "adminRequired": "Administrator privileges are required to configure scheduled startup; please run THRM as Administrator"
+    },
+    "flydigi": {
+      "runningAsSystem": "THRM is running as SYSTEM; enabling this compatibility rule would block THRM itself",
+      "adminRequired": "Administrator privileges are required to update the device security descriptor",
+      "enumerateFailed": "Failed to enumerate cooler device nodes: {{detail}}"
+    },
+    "pawnio": {
+      "alreadyExistsWarning": "PawnIO installer returned 183 (already exists); an existing PawnIO installation was detected.",
+      "uninstallTimeout": "PawnIO uninstallation timed out; check the driver status or run the installer manually",
+      "installTimeout": "PawnIO installation timed out; check the driver status or run the installer manually",
+      "installerNotFound": "Bundled PawnIO installer not found",
+      "installFailed": "PawnIO installation failed: {{detail}}",
+      "restartFailed": "Failed to restart PawnIO driver: {{detail}}"
+    },
+    "firmware": {
+      "debugOnly": "Firmware update is only available in Debug Mode; please enable Debug Mode first",
+      "unknownDevice": "Device model unknown; please connect the device first",
+      "noFirmware": "No firmware available",
+      "windowsOnly": "Firmware flashing is currently supported on Windows only",
+      "alreadyRunning": "A firmware flash task is already in progress",
+      "flashCompleted": "Flashing complete; device has been reset",
+      "bootDeviceNotFound": "Bootloader device not detected: hold the button while plugging in USB and try again"
+    },
+    "update": {
+      "unsupportedPlatform": "Automatic update installation is not supported on this platform; please download the package manually",
+      "unsignedInstaller": "The installer does not have a valid digital signature",
+      "publisherMismatch": "Installer publisher does not match the current application",
+      "tooManyRedirects": "Too many download redirects",
+      "downloadFailed": "Download failed: {{detail}}",
+      "downloadInterrupted": "Download interrupted: {{detail}}"
+    },
+    "coolingBenefit": {
+      "needTwoLevels": "Cooling benefit test requires at least two fan speed levels",
+      "nothingToExport": "No cooling benefit data available to export"
+    }
   }
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+import { useTranslation } from 'react-i18next';
 import * as types from '@go/types';
 import { useShallow } from 'zustand/react/shallow';
 import AppFatalError from './components/AppFatalError';
@@ -13,7 +14,8 @@ import DeviceStatus from './components/DeviceStatus';
 import { useAppBootstrap } from './hooks/useAppBootstrap';
 import { useCoreEventSubscription } from './hooks/useCoreEventSubscription';
 import { useAppStore } from './store/app-store';
-import { i18n, useLocale } from './lib/i18n';
+import { useLocale } from './lib/i18n';
+import { formatBackendMessage } from './lib/backend-message';
 
 const FanCurve = dynamic(() => import('./components/FanCurve'), { ssr: false });
 const ControlPanel = dynamic(() => import('./components/ControlPanel'), { ssr: false });
@@ -64,16 +66,21 @@ export default function Home() {
 
   // 非默认语言的词条是按需加载的：加载完之前继续显示骨架屏，避免先闪一下中文。
   const { localeReady } = useLocale();
+  const { t } = useTranslation();
 
   if (view.isLoading || !localeReady) {
     return <AppLoadingSkeleton />;
   }
 
+  const formattedError = view.error ? formatBackendMessage(view.error, t) : null;
+  const formattedBridgeWarning = view.bridgeWarning ? formatBackendMessage(view.bridgeWarning, t) : null;
+  const formattedCoreServiceError = view.coreServiceError ? formatBackendMessage(view.coreServiceError, t) : null;
+
   // 没拿到核心配置就不能渲染可编辑界面：页面会退回全零的 new AppConfig()，
   // 用户随手改一个开关就会把这份零值配置整份写回核心。error 可能已被后续的
   // device-connected 等事件清空，所以只看 config。
   if (!view.config) {
-    return <AppFatalError message={view.error || i18n.t('store.errors.initializeApp')} onRetry={initializeApp} />;
+    return <AppFatalError message={formattedError || t('store.errors.initializeApp')} onRetry={initializeApp} />;
   }
 
   return (
@@ -82,8 +89,8 @@ export default function Home() {
       onTabChange={setActiveTab}
       isConnected={view.isConnected}
       autoControl={safeConfig.autoControl}
-      error={view.error}
-      bridgeWarning={view.bridgeWarning}
+      error={formattedError}
+      bridgeWarning={formattedBridgeWarning}
       onDismissBridgeWarning={clearBridgeWarning}
       statusContent={
         <DeviceStatus
@@ -92,7 +99,7 @@ export default function Home() {
           deviceModel={view.deviceModel}
           deviceSettings={view.deviceSettings}
           config={safeConfig}
-          coreServiceError={view.coreServiceError}
+          coreServiceError={formattedCoreServiceError}
           onConnect={connectDevice}
           onDisconnect={disconnectDevice}
           onConfigChange={setConfig}

@@ -1193,5 +1193,101 @@
         "custom": "在 THRM 中调整"
       }
     }
+  },
+  "backendMessages": {
+    "bridge": {
+      "starting": "桥接程序正在启动中",
+      "held": "桥接程序已暂停（正在维护温度驱动）",
+      "stopping": "桥接程序已请求停止",
+      "noValidTemp": "桥接程序未返回有效温度（CPU/GPU 均为 0）；请在 THRM 内点击“重装 PawnIO”（应用已自带安装包），完成后重启 THRM；若仍不可用，请关闭可能独占硬件传感器的其它监控软件后重试",
+      "readFailed": "CPU/GPU 温度读取失败；请在 THRM 内点击“重装 PawnIO”（应用已自带安装包），完成后重启 THRM；若仍不可用，请关闭可能独占硬件传感器的其它监控软件后重试",
+      "cpuTempReadFailed": "未读取到 CPU 温度；CPU 温度依赖 PawnIO 驱动读取，请在 THRM 内点击“重装 PawnIO”（应用已自带安装包），完成后重启 THRM；若仍不可用，请关闭可能独占硬件传感器的其它监控软件（如 HWiNFO、AIDA64、Armoury Crate、LenovoLegionToolkit）后重试",
+      "cpuTempReadFailedWithDetail": "未读取到 CPU 温度（硬件监控信息: {{detail}}）；CPU 温度依赖 PawnIO 驱动读取，请在 THRM 内点击“重装 PawnIO”（应用已自带安装包），完成后重启 THRM；若仍不可用，请关闭可能独占硬件传感器的其它监控软件（如 HWiNFO、AIDA64、Armoury Crate、LenovoLegionToolkit）后重试",
+      "tempReadFailed": "未读取到有效的 CPU/GPU 温度；CPU 温度依赖 PawnIO 驱动读取，请在 THRM 内点击“重装 PawnIO”（应用已自带安装包），完成后重启 THRM；若仍不可用，请关闭可能独占硬件传感器的其它监控软件后重试",
+      "tempReadFailedWithDetail": "未读取到有效的 CPU/GPU 温度（硬件监控信息: {{detail}}）；CPU 温度依赖 PawnIO 驱动读取，请在 THRM 内点击“重装 PawnIO”（应用已自带安装包），完成后重启 THRM；若仍不可用，请关闭可能独占硬件传感器的其它监控软件后重试",
+      "reinitializing": "连续读取失败，正在重新初始化温度监控并重新获取硬件句柄...",
+      "consecutiveFailures": "未读取到有效的 CPU/GPU 温度（连续失败 {{count}}/{{limit}}，达到阈值后将自动重新初始化温度监控）",
+      "emptyResponse": "桥接程序返回空数据",
+      "notConnected": "桥接程序未连接",
+      "outputClosed": "桥接程序输出流已关闭",
+      "exitedBeforeHandshake": "桥接程序在输出启动握手前已退出",
+      "startTimeout": "等待桥接程序启动超时 ({{timeout}})",
+      "startFailed": "启动桥接程序失败",
+      "startFailedWithDetail": "启动桥接程序失败: {{detail}}",
+      "commFailedWithDetail": "桥接程序通信失败: {{detail}}",
+      "commandTimeout": "桥接命令 {{command}} 超时 ({{timeout}})",
+      "noSensorsFound": "LibreHardwareMonitor 未发现有效温度传感器"
+    },
+    "core": {
+      "startOrProbeFailed": "启动或探测核心服务失败",
+      "pingFailed": "核心服务 Ping 返回异常",
+      "notRunningAndStartFailed": "核心服务未运行且启动失败",
+      "notConnected": "未连接到核心服务: {{detail}}",
+      "disconnectedRestartFailed": "核心服务连接断开且重新启动失败: {{detail}}",
+      "reconnectFailed": "重新连接核心服务失败: {{detail}}",
+      "internalError": "核心服务内部错误: {{detail}}",
+      "guiShuttingDown": "GUI 正在退出，已停止向核心服务发送请求"
+    },
+    "ipc": {
+      "timeout": "等待核心服务 IPC 响应超时",
+      "disconnected": "与核心服务的 IPC 连接已断开",
+      "notConnected": "未连接到核心服务",
+      "connectFailed": "连接核心服务 IPC 失败: {{detail}}",
+      "sendFailed": "发送请求到核心服务失败: {{detail}}"
+    },
+    "device": {
+      "notReadyOrSuspended": "设备尚未就绪或正在挂起",
+      "connectCancelled": "连接尝试已被取消",
+      "readyTimeout": "设备就绪超时，未收到有效状态帧",
+      "debugModeRequired": "请先开启调试模式",
+      "customRpmRejected": "固件拒绝了自定义转速设置",
+      "customRpmRange": "自定义转速需在 0..5000 RPM 之间",
+      "restoreManualGearFailed": "恢复手动挡位失败",
+      "legionOnly": "Lenovo Legion Fn+Q 仅支持拯救者设备"
+    },
+    "curve": {
+      "notFound": "未找到温控曲线方案",
+      "keepAtLeastOne": "至少保留一个温控曲线方案",
+      "importEmpty": "导入数据中没有可用的曲线方案",
+      "noneAvailable": "暂无可用温控曲线方案",
+      "autoBlockedByCustomRpm": "自定义转速模式下无法开启智能变频"
+    },
+    "autostart": {
+      "adminRequired": "设置任务计划自启动需要管理员权限，请以管理员身份运行 THRM"
+    },
+    "flydigi": {
+      "runningAsSystem": "THRM 正以 SYSTEM 身份运行，启用该兼容处理会把 THRM 自己也挡在门外",
+      "adminRequired": "写入设备安全描述符需要管理员权限",
+      "enumerateFailed": "枚举散热器设备节点失败: {{detail}}"
+    },
+    "pawnio": {
+      "alreadyExistsWarning": "PawnIO 安装器返回 183（已存在），已确认系统中仍有 PawnIO 安装记录。",
+      "uninstallTimeout": "PawnIO 卸载超时，请稍后检查驱动状态或手动运行安装包",
+      "installTimeout": "PawnIO 安装超时，请稍后检查驱动状态或手动运行安装包",
+      "installerNotFound": "未找到随应用附带的 PawnIO 安装包",
+      "installFailed": "PawnIO 安装失败: {{detail}}",
+      "restartFailed": "重启 PawnIO 驱动失败: {{detail}}"
+    },
+    "firmware": {
+      "debugOnly": "固件更新仅在调试模式下可用，请先开启调试模式",
+      "unknownDevice": "无法识别设备型号，请先连接设备",
+      "noFirmware": "暂无可用固件",
+      "windowsOnly": "固件刷写目前仅支持 Windows",
+      "alreadyRunning": "已有刷写任务在进行中",
+      "flashCompleted": "刷写完成，设备已复位",
+      "bootDeviceNotFound": "未检测到下载模式设备：请按住按键后插入 USB，再重试"
+    },
+    "update": {
+      "unsupportedPlatform": "当前平台暂不支持自动安装更新，请手动下载安装包",
+      "unsignedInstaller": "安装包没有有效的数字签名",
+      "publisherMismatch": "安装包的签名者与当前程序不一致",
+      "tooManyRedirects": "下载重定向次数过多",
+      "downloadFailed": "下载失败: {{detail}}",
+      "downloadInterrupted": "下载中断: {{detail}}"
+    },
+    "coolingBenefit": {
+      "needTwoLevels": "散热收益测试至少需要两个转速档位",
+      "nothingToExport": "尚无可导出的散热收益数据"
+    }
   }
 }

@@ -1193,5 +1193,101 @@
         "custom": "THRM で調整"
       }
     }
+  },
+  "backendMessages": {
+    "bridge": {
+      "starting": "温度ブリッジを起動しています...",
+      "held": "温度ブリッジを一時停止中（温度ドライバーをメンテナンス中）",
+      "stopping": "温度ブリッジを停止しています",
+      "noValidTemp": "温度ブリッジから有効な温度が返されませんでした（CPU/GPU とも 0）。THRM 内の「PawnIO を再インストール」を実行して THRM を再起動してください。解決しない場合は、ハードウェアセンサーを占有する他の監視ソフトを終了してから再試行してください。",
+      "readFailed": "CPU/GPU 温度の読み取りに失敗しました。THRM 内の「PawnIO を再インストール」を実行して THRM を再起動してください。解決しない場合は、他の監視ソフトを終了してから再試行してください。",
+      "cpuTempReadFailed": "CPU 温度を取得できませんでした。CPU 温度の読み取りには PawnIO ドライバーが必要です。THRM 内の「PawnIO を再インストール」を実行して THRM を再起動し、解決しない場合は他の監視ソフト（HWiNFO、AIDA64、Armoury Crate、LenovoLegionToolkit など）を終了して再試行してください。",
+      "cpuTempReadFailedWithDetail": "CPU 温度を取得できませんでした（ハードウェア監視: {{detail}}）。THRM 内の「PawnIO を再インストール」を実行して THRM を再起動し、解決しない場合は他の監視ソフト（HWiNFO、AIDA64、Armoury Crate、LenovoLegionToolkit など）を終了して再試行してください。",
+      "tempReadFailed": "有効な CPU/GPU 温度を読み取れませんでした。THRM 内の「PawnIO を再インストール」を実行して THRM を再起動し、解決しない場合は他の監視ソフトを終了して再試行してください。",
+      "tempReadFailedWithDetail": "有効な CPU/GPU 温度を読み取れませんでした（ハードウェア監視: {{detail}}）。THRM 内の「PawnIO を再インストール」を実行して THRM を再起動し、解決しない場合は他の監視ソフトを終了して再試行してください。",
+      "reinitializing": "読み取りが連続して失敗しました。温度監視を再初期化してハードウェアハンドルを再取得しています...",
+      "consecutiveFailures": "有効な CPU/GPU 温度を読み取れませんでした（連続失敗 {{count}}/{{limit}}。しきい値に達すると温度監視を自動再初期化します）",
+      "emptyResponse": "温度ブリッジから空のデータが返されました",
+      "notConnected": "温度ブリッジが接続されていません",
+      "outputClosed": "温度ブリッジの出力ストリームが閉じられました",
+      "exitedBeforeHandshake": "温度ブリッジが起動ハンドシェイク前に終了しました",
+      "startTimeout": "温度ブリッジの起動待機がタイムアウトしました ({{timeout}})",
+      "startFailed": "温度ブリッジの起動に失敗しました",
+      "startFailedWithDetail": "温度ブリッジの起動に失敗しました: {{detail}}",
+      "commFailedWithDetail": "温度ブリッジとの通信に失敗しました: {{detail}}",
+      "commandTimeout": "温度ブリッジコマンド {{command}} がタイムアウトしました ({{timeout}})",
+      "noSensorsFound": "LibreHardwareMonitor で有効な温度センサーが見つかりませんでした"
+    },
+    "core": {
+      "startOrProbeFailed": "Core サービスの起動または検出に失敗しました",
+      "pingFailed": "Core サービスの Ping 応答が異常です",
+      "notRunningAndStartFailed": "Core サービスが実行されておらず、起動にも失敗しました",
+      "notConnected": "Core サービスに接続されていません: {{detail}}",
+      "disconnectedRestartFailed": "Core サービスが切断され、再起動に失敗しました: {{detail}}",
+      "reconnectFailed": "Core サービスへの再接続に失敗しました: {{detail}}",
+      "internalError": "Core サービス内部エラー: {{detail}}",
+      "guiShuttingDown": "GUI を終了しているため Core サービスへのリクエストを停止しました"
+    },
+    "ipc": {
+      "timeout": "Core サービス IPC 応答の待機がタイムアウトしました",
+      "disconnected": "Core サービスとの IPC 接続が切断されました",
+      "notConnected": "Core サービスに接続されていません",
+      "connectFailed": "Core サービス IPC への接続に失敗しました: {{detail}}",
+      "sendFailed": "Core サービスへのリクエスト送信に失敗しました: {{detail}}"
+    },
+    "device": {
+      "notReadyOrSuspended": "デバイスの準備ができていないか、スリープ中です",
+      "connectCancelled": "接続試行がキャンセルされました",
+      "readyTimeout": "デバイスの準備がタイムアウトしました（有効なステータスフレーム未受信）",
+      "debugModeRequired": "先にデバッグモードを有効にしてください",
+      "customRpmRejected": "ファームウェアがカスタム回転数の設定を拒否しました",
+      "customRpmRange": "カスタム回転数は 0〜5000 RPM の範囲で指定してください",
+      "restoreManualGearFailed": "手動ギアの復元に失敗しました",
+      "legionOnly": "Lenovo Legion Fn+Q は Legion デバイスでのみサポートされています"
+    },
+    "curve": {
+      "notFound": "ファンカーブプロファイルが見つかりません",
+      "keepAtLeastOne": "ファンカーブプロファイルは少なくとも 1 つ残す必要があります",
+      "importEmpty": "インポートデータに利用可能なカーブプロファイルがありません",
+      "noneAvailable": "利用可能なファンカーブプロファイルがありません",
+      "autoBlockedByCustomRpm": "カスタム回転数モード中はスマート制御を有効にできません"
+    },
+    "autostart": {
+      "adminRequired": "タスクスケジューラの自動起動設定には管理者権限が必要です。管理者として THRM を実行してください"
+    },
+    "flydigi": {
+      "runningAsSystem": "THRM が SYSTEM 権限で実行されているため、この互換設定を有効にすると THRM 自身もブロックされます",
+      "adminRequired": "デバイスのセキュリティ記述子を書き込むには管理者権限が必要です",
+      "enumerateFailed": "クーラーデバイスノードの列挙に失敗しました: {{detail}}"
+    },
+    "pawnio": {
+      "alreadyExistsWarning": "PawnIO インストーラーが 183（既存）を返しました。システムに PawnIO のインストール記録が残っています。",
+      "uninstallTimeout": "PawnIO のアンインストールがタイムアウトしました。ドライバー状態を確認するか手動で実行してください",
+      "installTimeout": "PawnIO のインストールがタイムアウトしました。ドライバー状態を確認するか手動で実行してください",
+      "installerNotFound": "同梱の PawnIO インストーラーが見つかりません",
+      "installFailed": "PawnIO のインストールに失敗しました: {{detail}}",
+      "restartFailed": "PawnIO ドライバーの再起動に失敗しました: {{detail}}"
+    },
+    "firmware": {
+      "debugOnly": "ファームウェア更新はデバッグモードでのみ利用できます。先にデバッグモードを有効にしてください",
+      "unknownDevice": "デバイスモデルを識別できません。先にデバイスを接続してください",
+      "noFirmware": "利用可能なファームウェアがありません",
+      "windowsOnly": "ファームウェアの書き込みは現在 Windows のみ対応しています",
+      "alreadyRunning": "書き込みタスクが既に実行中です",
+      "flashCompleted": "書き込みが完了し、デバイスがリセットされました",
+      "bootDeviceNotFound": "ダウンロードモードのデバイスが検出されません。ボタンを押しながら USB を接続して再試行してください"
+    },
+    "update": {
+      "unsupportedPlatform": "このプラットフォームは自動更新インストールに対応していません。手動でダウンロードしてください",
+      "unsignedInstaller": "インストーラーに有効なデジタル署名がありません",
+      "publisherMismatch": "インストーラーの署名者が現在のアプリと一致しません",
+      "tooManyRedirects": "リダイレクト回数が多すぎます",
+      "downloadFailed": "ダウンロードに失敗しました: {{detail}}",
+      "downloadInterrupted": "ダウンロードが中断されました: {{detail}}"
+    },
+    "coolingBenefit": {
+      "needTwoLevels": "冷却効果テストには少なくとも 2 つの回転数レベルが必要です",
+      "nothingToExport": "エクスポートできる冷却効果データがありません"
+    }
   }
 }

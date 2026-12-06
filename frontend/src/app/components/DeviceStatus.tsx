@@ -41,6 +41,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { clipHistoryToRecentWindow, downsampleHistoryPoints, HOME_CHART_WINDOW_MS, type TemperatureHistoryPoint } from '../lib/temperature-history';
 import { getManualGearLabel, getReportedMaxRpm } from '../lib/manualGearPresets';
 import { formatProfileName } from '../lib/profile-name';
+import { formatBackendMessage } from '../lib/backend-message';
 import type { DeviceSettings } from '../types/app';
 import { useTranslation } from 'react-i18next';
 import {
@@ -1005,10 +1006,11 @@ export default function DeviceStatus({
   // CPU 读不到而 GPU 正常时 bridgeOk 仍为 true——控温靠 GPU 基准依然成立。
   // 但此时 CPU 显示为空必须给出原因和修复入口，否则用户只能看到一个没有任何
   // 解释的"无数据"。因此告警条对这两种情况都要出现。
-  const cpuTempError = telemetry.cpuTempError;
+  const cpuTempError = formatBackendMessage(telemetry.cpuTempError, t);
+  const formattedBridgeMessage = formatBackendMessage(telemetry.bridgeMessage, t);
   const hasBridgeWarning = isConnected && (telemetry.bridgeOk === false || cpuTempError !== '');
   const warningMessage = telemetry.bridgeOk === false
-    ? (telemetry.bridgeMessage || t('deviceStatus.bridgeWarning.default'))
+    ? (formattedBridgeMessage || t('deviceStatus.bridgeWarning.default'))
     : cpuTempError;
 
   useEffect(() => {
@@ -1560,7 +1562,9 @@ export default function DeviceStatus({
                     )}
                     {bridgeStatus.transport && <p>{t('deviceStatus.bridgeWarning.transportLine', { transport: bridgeStatus.transport })}</p>}
                     {bridgeStatus.pipeName && <p>{t('deviceStatus.bridgeWarning.pipeLine', { pipe: bridgeStatus.pipeName })}</p>}
-                    {bridgeStatus.lastError && bridgeStatus.lastError !== telemetry.bridgeMessage && <p>{t('deviceStatus.bridgeWarning.diagnosticsLine', { message: bridgeStatus.lastError })}</p>}
+                    {bridgeStatus.lastError && bridgeStatus.lastError !== telemetry.bridgeMessage && (
+                      <p>{t('deviceStatus.bridgeWarning.diagnosticsLine', { message: formatBackendMessage(bridgeStatus.lastError, t) })}</p>
+                    )}
                   </div>
                 )}
                 <div className="mt-2 flex flex-wrap items-center gap-2">

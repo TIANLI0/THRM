@@ -18,6 +18,7 @@ import {
   type FirmwareInfo,
   type FirmwareFlashEvent,
 } from '../services/api';
+import { formatBackendError, formatBackendMessage } from '../lib/backend-message';
 
 interface Props {
   open: boolean;
@@ -65,12 +66,13 @@ export function FirmwareUpdatePanel({ open, onOpenChange, t }: Props) {
       } else if (ev.kind === 'done') {
         setFlashing(false);
         setProgress(null);
+        const formattedDoneMsg = ev.message ? formatBackendMessage(ev.message, t) : '';
         if (ev.success) {
           toast.success(t('firmwareUpdate.flashSuccess'));
-          setLogLines((prev) => [...prev, '✓ ' + (ev.message || '')]);
+          setLogLines((prev) => [...prev, '✓ ' + formattedDoneMsg]);
         } else {
-          toast.error(ev.message || t('firmwareUpdate.flashFailed'));
-          setLogLines((prev) => [...prev, '✗ ' + (ev.message || '')]);
+          toast.error(formattedDoneMsg || t('firmwareUpdate.flashFailed'));
+          setLogLines((prev) => [...prev, '✗ ' + formattedDoneMsg]);
         }
         refreshStatus();
       }
@@ -90,7 +92,7 @@ export function FirmwareUpdatePanel({ open, onOpenChange, t }: Props) {
       if (items.length > 0) setSelected(items[0]);
       if (items.length === 0) toast.info(t('firmwareUpdate.noFirmware'));
     } catch (e) {
-      toast.error(String((e as Error)?.message ?? e));
+      toast.error(formatBackendError(e, t));
     } finally {
       setChecking(false);
     }
@@ -121,9 +123,9 @@ export function FirmwareUpdatePanel({ open, onOpenChange, t }: Props) {
       });
     } catch (e) {
       setFlashing(false);
-      toast.error(String((e as Error)?.message ?? e));
+      toast.error(formatBackendError(e, t));
     }
-  }, [selected, localPath]);
+  }, [selected, localPath, t]);
 
   const installDriver = useCallback(async () => {
     try {
@@ -131,7 +133,7 @@ export function FirmwareUpdatePanel({ open, onOpenChange, t }: Props) {
       toast.success(t('firmwareUpdate.driverInstalled'));
       refreshStatus();
     } catch (e) {
-      toast.error(String((e as Error)?.message ?? e));
+      toast.error(formatBackendError(e, t));
     }
   }, [refreshStatus, t]);
 
@@ -141,7 +143,7 @@ export function FirmwareUpdatePanel({ open, onOpenChange, t }: Props) {
       toast.success(t('firmwareUpdate.driverUninstalled'));
       refreshStatus();
     } catch (e) {
-      toast.error(String((e as Error)?.message ?? e));
+      toast.error(formatBackendError(e, t));
     }
   }, [refreshStatus, t]);
 

@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import clsx from 'clsx';
 import * as types from '@go/types';
 import { apiService } from '../services/api';
+import { formatBackendError } from '../lib/backend-message';
 import { holdCoreTelemetry } from '../hooks/useCoreEventSubscription';
 import {
   analyzeNoiseSamples,
@@ -45,7 +46,7 @@ interface NoiseTestProps {
 }
 
 function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return formatBackendError(error);
 }
 
 // 把 dBFS(A) 粗略映射成 0-100 的电平条

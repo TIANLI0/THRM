@@ -69,6 +69,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { getErrorMessage } from './control-panel/helpers';
+import { formatBackendMessage } from '../lib/backend-message';
 import {
   SMART_TEMP_MAX_BANDS,
   SMART_TEMP_MAX_TEMP,
@@ -499,7 +500,9 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
   const flydigiStatusText = useMemo(() => {
     if (!flydigiCompat) return t('controlPanel.system.flydigi.description');
     if (flydigiCompat.error) {
-      return t('controlPanel.system.flydigi.statusError', { error: flydigiCompat.error });
+      return t('controlPanel.system.flydigi.statusError', {
+        error: formatBackendMessage(flydigiCompat.error, t),
+      });
     }
     if (!(config as any).flydigiCompat) {
       return flydigiCompat.serviceRunning
@@ -585,13 +588,17 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
       const result = await apiService.reinstallPawnIO();
       toast.success(t('controlPanel.debug.toasts.reinstallExecuted'));
       if (result?.warning) {
-        toast.warning(result.warning);
+        toast.warning(formatBackendMessage(result.warning, t));
       }
       if (result?.uninstallWarning) {
-        toast.warning(t('controlPanel.debug.toasts.uninstallWarning', { warning: result.uninstallWarning }));
+        toast.warning(t('controlPanel.debug.toasts.uninstallWarning', {
+          warning: formatBackendMessage(result.uninstallWarning, t),
+        }));
       }
       if (result?.bridgeWarning) {
-        toast.warning(t('controlPanel.debug.toasts.bridgeWarning', { warning: result.bridgeWarning }));
+        toast.warning(t('controlPanel.debug.toasts.bridgeWarning', {
+          warning: formatBackendMessage(result.bridgeWarning, t),
+        }));
       }
       await fetchDebugInfo();
     } catch (error) {

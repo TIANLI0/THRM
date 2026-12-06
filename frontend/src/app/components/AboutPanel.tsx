@@ -33,6 +33,7 @@ import {
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { BRAND, websiteChangelogUrl } from '../lib/brand';
+import { formatBackendMessage } from '../lib/backend-message';
 import { fetchJsonWithFallback } from '../lib/fetch-with-fallback';
 import { OPEN_SOURCE_GROUPS, OPEN_SOURCE_TOTAL } from '../lib/open-source-notices';
 import { apiService } from '../services/api';
@@ -539,7 +540,7 @@ export default function AboutPanel() {
       windowRestarting: t('aboutPanel.version.updaterWindowRestarting'),
     });
     if (message) {
-      toast.error(t('aboutPanel.version.installFailed', { error: message }));
+      toast.error(t('aboutPanel.version.installFailed', { error: formatBackendMessage(message, t) }));
     }
   }, [startUpdateDownload, t]);
 

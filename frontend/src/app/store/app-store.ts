@@ -17,51 +17,14 @@ import {
 } from '../lib/temperature-history';
 import type { TemperatureHistoryPoint, TimelineEvent } from '../lib/temperature-history';
 import { i18n } from '../lib/i18n';
+import {
+  encodeCoreServiceError,
+  encodeI18nMessage,
+  formatBackendMessage,
+  isCoreServiceFailureDetail,
+} from '../lib/backend-message';
 import { toast } from 'sonner';
 import type { DeviceSettings } from '../types/app';
-
-const formatDeviceErrorMessage = (errorMsg: string): string => {
-  const trimmed = errorMsg?.trim() ?? '';
-  if (!trimmed) return '';
-  if (trimmed === '连接失败') {
-    return i18n.t('store.errors.connectDevice');
-  }
-  if (trimmed === 'Temperature source recovered; normal fan control resumed') {
-    return i18n.t('store.errors.tempSourceRecovered');
-  }
-  const fallbackMatch = trimmed.match(/^Temperature readings are unavailable; fan switched to safe fallback at (\d+) RPM$/);
-  if (fallbackMatch) {
-    return i18n.t('store.errors.safeFallbackActive', { rpm: fallbackMatch[1] });
-  }
-  return errorMsg;
-};
-
-const getBridgeWarningMessage = () => i18n.t('store.bridgeWarning.default');
-
-const getCoreServiceErrorMessage = (detail?: string) => {
-  const trimmed = detail?.trim();
-  if (
-    trimmed?.includes(i18n.t('store.coreService.unavailable')) ||
-    trimmed?.startsWith('核心服务不可用') ||
-    trimmed?.startsWith('Core service is unavailable') ||
-    trimmed?.startsWith('Core サービスを利用できません') ||
-    trimmed?.startsWith('Фоновая служба ядра недоступна')
-  ) {
-    return trimmed;
-  }
-  return trimmed
-    ? i18n.t('store.coreService.unavailableWithDetail', { detail: trimmed })
-    : i18n.t('store.coreService.unavailable');
-};
-
-const isCoreServiceFailureDetail = (detail?: string) => {
-  const normalized = detail?.toLowerCase() ?? '';
-  return normalized.includes('core') ||
-    normalized.includes('核心服务') ||
-    normalized.includes('ipc') ||
-    normalized.includes('服务器') ||
-    normalized.includes('服务');
-};
 
 /**
  * 把 next 里与 prev 内容相同的子数组/子对象换成 prev 的引用；整体都相同时直接返回 prev。
@@ -88,8 +51,9 @@ function reuseEqualStructure<T>(prev: unknown, next: T): T {
 }
 
 const bridgeWarningFor = (data: types.TemperatureData | null) => {
-  const bridgeMessage = data?.bridgeMessage?.trim() ?? '';
-  return data?.bridgeOk === false ? bridgeMessage || getBridgeWarningMessage() : null;
+  if (data?.bridgeOk !== false) return null;
+  const bridgeMessage = data.bridgeMessage?.trim() ?? '';
+  return bridgeMessage || encodeI18nMessage('store.bridgeWarning.default');
 };
 
 // 把一帧温度追加进会话内历史；未到采样间隔等情况返回原数组，调用方据此判断有没有变化。
@@ -314,7 +278,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         deviceService.getStatus() as Promise<DeviceStatusPayload>,
         apiService.getDebugInfo().catch(() => null),
       ]);
-      const coreServiceError = deviceStatus.error ? getCoreServiceErrorMessage(deviceStatus.error) : null;
+      const coreServiceError = deviceStatus.error ? encodeCoreServiceError(deviceStatus.error) : null;
 
       set({
         config: appConfig,
@@ -332,8 +296,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } catch (error) {
       console.error('初始化失败:', error);
       const detail = error instanceof Error ? error.message : undefined;
-      const coreServiceError = isCoreServiceFailureDetail(detail) ? getCoreServiceErrorMessage(detail) : null;
-      set({ error: coreServiceError || i18n.t('store.errors.initializeApp'), coreServiceError });
+      const coreServiceError = isCoreServiceFailureDetail(detail) ? encodeCoreServiceError(detail) : null;
+      set({ error: coreServiceError || encodeI18nMessage('store.errors.initializeApp'), coreServiceError });
     } finally {
       set({ isLoading: false });
     }
@@ -357,7 +321,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         deviceService.getStatus() as Promise<DeviceStatusPayload>,
         apiService.getDebugInfo().catch(() => null),
       ]);
-      const coreServiceError = deviceStatus.error ? getCoreServiceErrorMessage(deviceStatus.error) : null;
+      const coreServiceError = deviceStatus.error ? encodeCoreServiceError(deviceStatus.error) : null;
 
       set({
         config: appConfig,
@@ -386,7 +350,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const success = await deviceService.connect();
       if (success) {
         const status = await deviceService.getStatus().catch(() => null);
-        const coreServiceError = status?.error ? getCoreServiceErrorMessage(status.error) : null;
+        const coreServiceError = status?.error ? encodeCoreServiceError(status.error) : null;
         set({
           isConnected: true,
           deviceSettings: status?.deviceSettings || null,
@@ -398,7 +362,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       }
     } catch (error) {
       console.error('连接失败:', error);
-      set({ error: i18n.t('store.errors.connectDevice') });
+      set({ error: encodeI18nMessage('store.errors.connectDevice') });
     }
   },
 
@@ -501,7 +465,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     unsubscribers.push(
       apiService.onCoreServiceError((message) => {
-        const coreServiceError = getCoreServiceErrorMessage(message);
+        const coreServiceError = encodeCoreServiceError(message);
         // 隐藏期间攒下的旧转速不能在恢复可见时把这里清空的 fanData 又写回去。
         pendingFanData = undefined;
         set({
@@ -579,7 +543,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     unsubscribers.push(
       deviceService.onDeviceError((errorMsg) => {
         console.error('设备错误:', errorMsg);
-        set({ error: formatDeviceErrorMessage(errorMsg) });
+        set({ error: errorMsg });
       })
     );
 
@@ -621,8 +585,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     unsubscribers.push(
       deviceService.onHotkeyTriggered((payload) => {
-        const message = typeof payload?.message === 'string' ? payload.message : '';
-        if (!message) return;
+        const rawMessage = typeof payload?.message === 'string' ? payload.message : '';
+        if (!rawMessage) return;
+        const message = formatBackendMessage(rawMessage);
         const ok = payload?.success !== false;
         if (ok) {
           toast.success(i18n.t('store.hotkey.successTitle'), { description: message, duration: 2600 });

@@ -1,4 +1,5 @@
 import * as types from '@go/types';
+import { formatBackendError } from '../../lib/backend-message';
 import {
   SMART_CONTROL_TARGET_TEMP_MIN,
   SMART_CONTROL_TARGET_TEMP_MAX,
@@ -8,7 +9,7 @@ import {
 } from './constants';
 
 export function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return formatBackendError(error);
 }
 
 export function normalizeLearningBias(value: unknown): string {
