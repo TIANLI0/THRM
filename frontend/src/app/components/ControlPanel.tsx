@@ -409,6 +409,7 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
       { value: 'en-US', label: t('common.languages.en-US') },
       { value: 'ja-JP', label: t('common.languages.ja-JP') },
       { value: 'ko-KR', label: t('common.languages.ko-KR') },
+      { value: 'ru-RU', label: t('common.languages.ru-RU') },
     ]),
     [locale, t],
   );

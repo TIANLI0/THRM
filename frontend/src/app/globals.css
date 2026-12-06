@@ -378,6 +378,13 @@ body {
     BlinkMacSystemFont, Arial, Helvetica, sans-serif;
 }
 
+/* 俄文：内置的 HarmonyOS Sans SC 子集不含西里尔字母，优先使用带完整西里尔字形和 ClearType 的系统字体 */
+:root[data-locale="ru-RU"] body {
+  font-family: var(--font-sans), "Segoe UI Variable", "Segoe UI",
+    -apple-system, BlinkMacSystemFont, "Noto Sans", Arial, Helvetica,
+    sans-serif;
+}
+
 /* 等宽场景同样使用平滑渲染 */
 code,
 kbd,

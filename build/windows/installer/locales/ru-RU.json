@@ -1,0 +1,11 @@
+{
+  "options": {
+    "pawnio": "Установить PawnIO (обязательно)",
+    "autostart": "Запускать вместе с Windows"
+  },
+  "actions": {
+    "pawnio": "Установка драйвера PawnIO",
+    "autostart": "Регистрация автозапуска THRM с Windows"
+  },
+  "license": "../resources/license_ru-RU.txt"
+}

@@ -35,6 +35,7 @@ func TestLoadConfigNormalizesUILanguage(t *testing.T) {
 		`{"uiLanguage": "en-US"}`: "en-US",
 		`{"uiLanguage": "ja"}`:    "ja-JP",
 		`{"uiLanguage": "ko"}`:    "ko-KR",
+		`{"uiLanguage": "ru"}`:    "ru-RU",
 		`{"uiLanguage": ""}`:      "",
 		`{"uiLanguage": "xx-YY"}`: "",
 	}

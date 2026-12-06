@@ -7,7 +7,7 @@ import { I18nextProvider, initReactI18next } from "react-i18next";
 // 避免每次冷启动都解析全部语言的完整词条。
 import zhCN from "../locales/zh-CN/translation.json";
 
-export const SUPPORTED_LOCALES = ["zh-CN", "en-US", "ja-JP", "ko-KR"] as const;
+export const SUPPORTED_LOCALES = ["zh-CN", "en-US", "ja-JP", "ko-KR", "ru-RU"] as const;
 export type AppLocale = (typeof SUPPORTED_LOCALES)[number];
 
 const DEFAULT_LOCALE: AppLocale = "zh-CN";
@@ -23,6 +23,7 @@ const LOCALE_LOADERS: Partial<Record<AppLocale, () => Promise<{ default: LocaleB
   "en-US": () => import("../locales/en-US/translation.json"),
   "ja-JP": () => import("../locales/ja-JP/translation.json"),
   "ko-KR": () => import("../locales/ko-KR/translation.json"),
+  "ru-RU": () => import("../locales/ru-RU/translation.json"),
 };
 
 const pendingLocaleLoads = new Map<AppLocale, Promise<void>>();
@@ -72,6 +73,9 @@ function normalizeLocale(value?: string | null): AppLocale {
   }
   if (lowered.startsWith("ko")) {
     return "ko-KR";
+  }
+  if (lowered.startsWith("ru")) {
+    return "ru-RU";
   }
   if (lowered.startsWith("en")) {
     return "en-US";

@@ -62,7 +62,8 @@
       "zh-CN": "Simplified Chinese",
       "en-US": "English",
       "ja-JP": "Japanese",
-      "ko-KR": "Korean"
+      "ko-KR": "Korean",
+      "ru-RU": "Russian"
     },
     "actions": {
       "apply": "Apply",

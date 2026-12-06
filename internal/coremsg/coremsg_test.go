@@ -95,6 +95,8 @@ func TestNormalize(t *testing.T) {
 		{"ja", JaJP, true},
 		{"ko-KR", KoKR, true},
 		{"ko", KoKR, true},
+		{"ru-RU", RuRU, true},
+		{"ru", RuRU, true},
 		{"de-DE", "", false},
 		{"", "", false},
 	}
@@ -146,6 +148,14 @@ func TestSetLanguageAndLookup(t *testing.T) {
 	if got := GearName("静音"); got != "저소음" {
 		t.Errorf("ko GearName = %q", got)
 	}
+
+	SetLanguage(RuRU)
+	if got := T(TrayMenuQuit); got != "Выход" {
+		t.Errorf("ru T = %q", got)
+	}
+	if got := GearName("静音"); got != "Тихий" {
+		t.Errorf("ru GearName = %q", got)
+	}
 }
 
 func TestLookupFallsBack(t *testing.T) {
@@ -179,6 +189,7 @@ func TestLanguageFromLocaleEnv(t *testing.T) {
 		{map[string]string{"LANG": "en_US.UTF-8", "LC_MESSAGES": "ja_JP.UTF-8"}, "ja-JP"},
 		{map[string]string{"LANG": "ja_JP.UTF-8", "LC_ALL": "en_GB.UTF-8"}, "en-GB"},
 		{map[string]string{"LANG": "ko_KR.UTF-8"}, "ko-KR"},
+		{map[string]string{"LANG": "ru_RU.UTF-8"}, "ru-RU"},
 		{map[string]string{"LANG": "de_DE@euro"}, "de-DE"},
 		{map[string]string{"LC_ALL": "C", "LANG": "zh_CN.UTF-8"}, ""},
 		{map[string]string{"LANG": "C.UTF-8"}, ""},

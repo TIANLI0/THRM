@@ -59,6 +59,10 @@ func TestTooltipFollowsLanguage(t *testing.T) {
 	if got := statusTooltip(Status{}); !strings.Contains(got, "デバイス未接続") {
 		t.Errorf("日文提示 = %q", got)
 	}
+	coremsg.SetLanguage(coremsg.RuRU)
+	if got := statusTooltip(status); !strings.Contains(got, "Вручную") || !strings.Contains(got, "Кулер 2000 RPM") {
+		t.Errorf("俄文提示 = %q", got)
+	}
 }
 
 // 托盘未就绪时切换语言要丢掉旧语言的提示缓存，否则图标刷新会把旧语言恢复回来。
