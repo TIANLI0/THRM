@@ -135,7 +135,9 @@
     "errors": {
       "initializeApp": "App initialization failed",
       "connectDevice": "Device connection failed",
-      "saveConfig": "Failed to save configuration"
+      "saveConfig": "Failed to save configuration",
+      "tempSourceRecovered": "Temperature source recovered; normal fan control resumed",
+      "safeFallbackActive": "Temperature readings are unavailable; fan switched to safe fallback at {{rpm}} RPM"
     },
     "hotkey": {
       "successTitle": "Feature updated",

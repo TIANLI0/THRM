@@ -135,7 +135,9 @@
     "errors": {
       "initializeApp": "应用初始化失败",
       "connectDevice": "设备连接失败",
-      "saveConfig": "配置保存失败"
+      "saveConfig": "配置保存失败",
+      "tempSourceRecovered": "温度源已恢复，已切回正常自动控温",
+      "safeFallbackActive": "无法读取温度数据，风扇已切换至安全兜底转速 {{rpm}} RPM"
     },
     "hotkey": {
       "successTitle": "功能变动",

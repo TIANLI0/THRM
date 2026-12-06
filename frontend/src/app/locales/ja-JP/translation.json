@@ -135,7 +135,9 @@
     "errors": {
       "initializeApp": "アプリの初期化に失敗しました",
       "connectDevice": "デバイスの接続に失敗しました",
-      "saveConfig": "設定の保存に失敗しました"
+      "saveConfig": "設定の保存に失敗しました",
+      "tempSourceRecovered": "温度ソースが復旧し、通常の自動制御を再開しました",
+      "safeFallbackActive": "温度データを取得できないため、安全フォールバック回転数 {{rpm}} RPM に切り替えました"
     },
     "hotkey": {
       "successTitle": "機能が更新されました",

@@ -135,7 +135,9 @@
     "errors": {
       "initializeApp": "앱 초기화 실패",
       "connectDevice": "장치 연결 실패",
-      "saveConfig": "설정 저장 실패"
+      "saveConfig": "설정 저장 실패",
+      "tempSourceRecovered": "온도 소스가 복구되어 정상 자동 제어를 재개했습니다",
+      "safeFallbackActive": "온도 데이터를 읽을 수 없어 안전 기본 속도({{rpm}} RPM)로 전환했습니다"
     },
     "hotkey": {
       "successTitle": "기능 변경됨",

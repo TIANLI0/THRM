@@ -20,6 +20,22 @@ import { i18n } from '../lib/i18n';
 import { toast } from 'sonner';
 import type { DeviceSettings } from '../types/app';
 
+const formatDeviceErrorMessage = (errorMsg: string): string => {
+  const trimmed = errorMsg?.trim() ?? '';
+  if (!trimmed) return '';
+  if (trimmed === '连接失败') {
+    return i18n.t('store.errors.connectDevice');
+  }
+  if (trimmed === 'Temperature source recovered; normal fan control resumed') {
+    return i18n.t('store.errors.tempSourceRecovered');
+  }
+  const fallbackMatch = trimmed.match(/^Temperature readings are unavailable; fan switched to safe fallback at (\d+) RPM$/);
+  if (fallbackMatch) {
+    return i18n.t('store.errors.safeFallbackActive', { rpm: fallbackMatch[1] });
+  }
+  return errorMsg;
+};
+
 const getBridgeWarningMessage = () => i18n.t('store.bridgeWarning.default');
 
 const getCoreServiceErrorMessage = (detail?: string) => {
@@ -563,7 +579,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     unsubscribers.push(
       deviceService.onDeviceError((errorMsg) => {
         console.error('设备错误:', errorMsg);
-        set({ error: errorMsg });
+        set({ error: formatDeviceErrorMessage(errorMsg) });
       })
     );
 
