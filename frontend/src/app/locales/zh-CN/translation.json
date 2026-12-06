@@ -655,6 +655,7 @@
       "recordingGap": "记录中断"
     },
     "profiles": {
+      "defaultName": "默认",
       "title": "曲线方案",
       "currentCurveName": "当前曲线",
       "newCurveName": "新曲线",
@@ -1045,6 +1046,14 @@
       "pawnTitle": "PawnIO 驱动",
       "pawnDescription": "温度读取异常？尝试重新安装 PawnIO 驱动。",
       "reinstall": "重新安装 PawnIO",
+      "rawCommand": {
+        "placeholder": "27 或 5A A5 27 02 29",
+        "send": "发送",
+        "sentToast": "已发送 {{frame}}",
+        "maintenanceWarning": "固件维护命令 0x{{code}} 会改变设备运行状态；0x03 可能切到固定一挡，0x05 只清除初始化锁存，0x06 会重置四挡转速、启动设置和灯光状态。直接发送不会自动恢复 APP 配置。",
+        "dangerousWarning": "高危命令 0x{{code}}：直接操作固件底层/调试寄存器，误用可能导致设备异常甚至变砖，请确认后再发送。",
+        "defaultWarning": "原始命令会直接下发到设备固件，错误命令可能导致设备异常，请谨慎操作。"
+      },
       "toasts": {
         "reinstallExecuted": "PawnIO 安装程序已执行",
         "uninstallWarning": "PawnIO 卸载步骤返回提示：{{warning}}",

@@ -1534,7 +1534,7 @@ export default function AboutPanel() {
               <div className="flex items-center gap-3 py-3 last:pb-0">
                 <Code2 className="h-4 w-4 shrink-0 text-muted-foreground" />
                 <span className="text-xs font-medium text-foreground">
-                  中文 · English · 日本語
+                  中文 · English · 日本語 · 한국어 · Русский
                 </span>
               </div>
             </div>

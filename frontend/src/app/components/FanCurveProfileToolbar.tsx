@@ -3,6 +3,7 @@
 import clsx from 'clsx';
 import { Plus, Settings2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { formatProfileName } from '../lib/profile-name';
 import { Button } from './ui/index';
 
 type FanCurveProfileOption = {
@@ -42,6 +43,7 @@ export default function FanCurveProfileToolbar({
         {profiles.map((profile) => {
           const isActive = profile.id === activeProfileId;
           const deletable = profiles.length > 1;
+          const displayName = formatProfileName(profile, t);
           return (
             <div key={profile.id} className="group relative flex shrink-0">
               <button
@@ -57,7 +59,7 @@ export default function FanCurveProfileToolbar({
                 )}
                 aria-current={isActive ? 'true' : undefined}
               >
-                {profile.name}
+                {displayName}
               </button>
               {deletable && (
                 <button
@@ -70,8 +72,8 @@ export default function FanCurveProfileToolbar({
                       ? 'text-primary/70 opacity-100 hover:bg-primary/15 hover:text-destructive'
                       : 'text-muted-foreground opacity-0 hover:bg-muted hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100',
                   )}
-                  aria-label={t('fanCurve.profiles.deleteProfileLabel', { name: profile.name })}
-                  title={t('fanCurve.profiles.deleteProfileLabel', { name: profile.name })}
+                  aria-label={t('fanCurve.profiles.deleteProfileLabel', { name: displayName })}
+                  title={t('fanCurve.profiles.deleteProfileLabel', { name: displayName })}
                 >
                   <X className="h-3 w-3" />
                 </button>

@@ -66,9 +66,10 @@ func (a *CoreApp) applyUILanguage(configured string) {
 }
 
 // curveDisplayName 是托盘里曲线方案的显示名：方案名由用户命名，原样显示；
-// 只有名字为空时才用当前语言的"默认"。
+// 只有名字为空或内置默认名"默认"时才用当前语言的"默认"。
 func curveDisplayName(name string) string {
-	if strings.TrimSpace(name) == "" {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || trimmed == "默认" {
 		return coremsg.T(coremsg.CurveDefaultName)
 	}
 	return name

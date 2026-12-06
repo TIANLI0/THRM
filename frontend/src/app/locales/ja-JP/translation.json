@@ -655,6 +655,7 @@
       "recordingGap": "記録の中断"
     },
     "profiles": {
+      "defaultName": "デフォルト",
       "title": "カーブプロファイル",
       "currentCurveName": "現在のカーブ",
       "newCurveName": "新しいカーブ",
@@ -1045,6 +1046,14 @@
       "pawnTitle": "PawnIO ドライバー",
       "pawnDescription": "温度の取得に異常があった場合は、PawnIO ドライバーの再インストールを試してください。",
       "reinstall": "PawnIO を再インストール",
+      "rawCommand": {
+        "placeholder": "27 または 5A A5 27 02 29",
+        "send": "送信",
+        "sentToast": "送信しました: {{frame}}",
+        "maintenanceWarning": "ファームウェア保守コマンド 0x{{code}} はデバイスの動作状態を変更します。0x03 は固定1段に切り替わる場合があり、0x05 は初期化ラッチのみ解除、0x06 は4段階の回転数・起動設定・ライト状態をリセットします。直接送信してもアプリ設定は自動復元されません。",
+        "dangerousWarning": "高リスクコマンド 0x{{code}}：ファームウェアの低レベル／デバッグレジスタを直接操作します。誤用すると異常や文鎮化の原因になるため、確認してから送信してください。",
+        "defaultWarning": "生コマンドはデバイスファームウェアへ直接送信されます。誤ったコマンドは動作異常の原因になるため慎重に操作してください。"
+      },
       "toasts": {
         "reinstallExecuted": "PawnIO インストーラーを実行しました",
         "uninstallWarning": "PawnIO アンインストールステップから通知が返されました: {{warning}}",

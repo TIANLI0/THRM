@@ -118,7 +118,14 @@ func TestCurveDisplayName(t *testing.T) {
 	if got := curveDisplayName(""); got != "Default" {
 		t.Errorf("en 空名称 = %q", got)
 	}
+	if got := curveDisplayName("默认"); got != "Default" {
+		t.Errorf("en 默认名称 = %q", got)
+	}
 	if got := curveDisplayName("夜间静音"); got != "夜间静音" {
 		t.Errorf("用户命名的方案不应翻译，得到 %q", got)
+	}
+	coremsg.SetLanguage(coremsg.RuRU)
+	if got := curveDisplayName("默认"); got != "По умолчанию" {
+		t.Errorf("ru 默认名称 = %q", got)
 	}
 }

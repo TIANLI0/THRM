@@ -655,6 +655,7 @@
       "recordingGap": "기록 중단"
     },
     "profiles": {
+      "defaultName": "기본",
       "title": "곡선 프로필",
       "currentCurveName": "현재 곡선",
       "newCurveName": "새 곡선",
@@ -1045,6 +1046,14 @@
       "pawnTitle": "PawnIO 드라이버",
       "pawnDescription": "온도 읽기에 문제가 있나요? PawnIO 드라이버를 다시 설치해 보세요.",
       "reinstall": "PawnIO 재설치",
+      "rawCommand": {
+        "placeholder": "27 또는 5A A5 27 02 29",
+        "send": "전송",
+        "sentToast": "전송됨: {{frame}}",
+        "maintenanceWarning": "펌웨어 유지보수 명령 0x{{code}}은(는) 장치 동작 상태를 변경합니다. 0x03은 고정 1단으로 전환될 수 있고, 0x05는 초기화 래치만 해제하며, 0x06은 4단 속도·시작 설정·조명 상태를 초기화합니다. 직접 전송 시 앱 설정은 자동 복원되지 않습니다.",
+        "dangerousWarning": "고위험 명령 0x{{code}}: 펌웨어 저수준/디버그 레지스터를 직접 제어합니다. 잘못 사용하면 오작동이나 벽돌 현상이 발생할 수 있으니 확인 후 전송하세요.",
+        "defaultWarning": "원시 명령은 장치 펌웨어로 직접 전송됩니다. 잘못된 명령은 장치 이상을 유발할 수 있으니 주의하세요."
+      },
       "toasts": {
         "reinstallExecuted": "PawnIO 설치 프로그램이 실행되었습니다",
         "uninstallWarning": "PawnIO 제거 단계에서 알림이 반환되었습니다: {{warning}}",

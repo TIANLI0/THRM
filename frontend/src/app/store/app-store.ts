@@ -28,7 +28,8 @@ const getCoreServiceErrorMessage = (detail?: string) => {
     trimmed?.includes(i18n.t('store.coreService.unavailable')) ||
     trimmed?.startsWith('核心服务不可用') ||
     trimmed?.startsWith('Core service is unavailable') ||
-    trimmed?.startsWith('Core サービスを利用できません')
+    trimmed?.startsWith('Core サービスを利用できません') ||
+    trimmed?.startsWith('Фоновая служба ядра недоступна')
   ) {
     return trimmed;
   }

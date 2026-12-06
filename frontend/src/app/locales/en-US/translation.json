@@ -655,6 +655,7 @@
       "recordingGap": "Recording gap"
     },
     "profiles": {
+      "defaultName": "Default",
       "title": "Curve profiles",
       "currentCurveName": "Current curve",
       "newCurveName": "New curve",
@@ -1045,6 +1046,14 @@
       "pawnTitle": "PawnIO driver",
       "pawnDescription": "Temperature reading looks wrong? Try reinstalling the PawnIO driver.",
       "reinstall": "Reinstall PawnIO",
+      "rawCommand": {
+        "placeholder": "27 or 5A A5 27 02 29",
+        "send": "Send",
+        "sentToast": "Sent {{frame}}",
+        "maintenanceWarning": "Firmware maintenance command 0x{{code}} alters device runtime state: 0x03 may lock to fixed gear 1, 0x05 clears only the init latch, and 0x06 resets the 4 gear speeds, startup settings, and lighting. Sending directly will not auto-restore app config.",
+        "dangerousWarning": "High-risk command 0x{{code}}: directly accesses low-level firmware/debug registers; misuse may cause malfunction or brick the device. Confirm before sending.",
+        "defaultWarning": "Raw commands are sent directly to device firmware; invalid commands may cause device malfunction. Proceed with caution."
+      },
       "toasts": {
         "reinstallExecuted": "PawnIO installer executed",
         "uninstallWarning": "PawnIO uninstall step returned a notice: {{warning}}",
