@@ -1,9 +1,10 @@
 import type { TFunction } from 'i18next';
+import { formatBackendError } from '../../lib/backend-message';
 
 /* ── Helpers ── */
 
 export function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return formatBackendError(error);
 }
 
 export function translateWorkMode(

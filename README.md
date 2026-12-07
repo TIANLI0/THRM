@@ -113,7 +113,7 @@ BS2、BS2 Pro、BS3 和 BS3 Pro 在完成系统蓝牙配对后，会以 HID 设�
 * 记忆窗口位置、大小与最大化状态
 * 浅色、深色、跟随系统及自定义主题
 * Windows 亚克力、云母和云母 Alt 窗口材质
-* 简体中文、English、日本語
+* 简体中文、English、日本語、한국어、Русский
 * 应用内检查、下载并安装更新
 * 调试日志和一键导出诊断包
 * 部分联想拯救者机型支持 Fn+Q 性能模式联动
@@ -431,7 +431,7 @@ BS2, BS2 Pro, BS3 and BS3 Pro must first be paired through the operating system'
 * Optional RTSS OSD output for cooler fan RPM on Windows
 * In-app updates and diagnostics export
 * Windows, Linux and (experimental) macOS builds
-* Simplified Chinese, English and Japanese interfaces
+* Simplified Chinese, English, Japanese, Korean and Russian interfaces
 
 Download the latest installer or portable package from the [Releases page](https://github.com/TIANLI0/THRM/releases/latest).
 

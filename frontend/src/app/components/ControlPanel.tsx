@@ -69,6 +69,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { getErrorMessage } from './control-panel/helpers';
+import { formatBackendMessage } from '../lib/backend-message';
 import {
   SMART_TEMP_MAX_BANDS,
   SMART_TEMP_MAX_TEMP,
@@ -409,6 +410,7 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
       { value: 'en-US', label: t('common.languages.en-US') },
       { value: 'ja-JP', label: t('common.languages.ja-JP') },
       { value: 'ko-KR', label: t('common.languages.ko-KR') },
+      { value: 'ru-RU', label: t('common.languages.ru-RU') },
     ]),
     [locale, t],
   );
@@ -498,7 +500,9 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
   const flydigiStatusText = useMemo(() => {
     if (!flydigiCompat) return t('controlPanel.system.flydigi.description');
     if (flydigiCompat.error) {
-      return t('controlPanel.system.flydigi.statusError', { error: flydigiCompat.error });
+      return t('controlPanel.system.flydigi.statusError', {
+        error: formatBackendMessage(flydigiCompat.error, t),
+      });
     }
     if (!(config as any).flydigiCompat) {
       return flydigiCompat.serviceRunning
@@ -570,13 +574,13 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
     try {
       const result = await apiService.sendDeviceDebugCommand(hexCommand, 900);
       setDebugCommandResult(result);
-      toast.success(`已发送 ${result.frameHex}`);
+      toast.success(t('controlPanel.debug.rawCommand.sentToast', { frame: result.frameHex }));
     } catch (error) {
       toast.error(getErrorMessage(error));
     } finally {
       setDebugCommandLoading(false);
     }
-  }, [config.debugMode, debugCommandInput, isConnected]);
+  }, [config.debugMode, debugCommandInput, isConnected, t]);
 
   const handleReinstallPawnIO = useCallback(async () => {
     setLoading('pawnIOReinstall', true);
@@ -584,13 +588,17 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
       const result = await apiService.reinstallPawnIO();
       toast.success(t('controlPanel.debug.toasts.reinstallExecuted'));
       if (result?.warning) {
-        toast.warning(result.warning);
+        toast.warning(formatBackendMessage(result.warning, t));
       }
       if (result?.uninstallWarning) {
-        toast.warning(t('controlPanel.debug.toasts.uninstallWarning', { warning: result.uninstallWarning }));
+        toast.warning(t('controlPanel.debug.toasts.uninstallWarning', {
+          warning: formatBackendMessage(result.uninstallWarning, t),
+        }));
       }
       if (result?.bridgeWarning) {
-        toast.warning(t('controlPanel.debug.toasts.bridgeWarning', { warning: result.bridgeWarning }));
+        toast.warning(t('controlPanel.debug.toasts.bridgeWarning', {
+          warning: formatBackendMessage(result.bridgeWarning, t),
+        }));
       }
       await fetchDebugInfo();
     } catch (error) {
@@ -2571,7 +2579,7 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
                       onKeyDown={(event) => {
                         if (event.key === 'Enter') void sendDeviceDebugCommand();
                       }}
-                      placeholder="27 或 5A A5 27 02 29"
+                      placeholder={t('controlPanel.debug.rawCommand.placeholder')}
                       className={clsx(
                         'h-9 min-w-0 flex-1 rounded-md border bg-background px-3 font-mono text-xs outline-none ring-offset-background transition-colors focus-visible:ring-2',
                         isDangerousDebugCommand
@@ -2587,21 +2595,25 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
                       disabled={!isConnected || !config.debugMode}
                       icon={<Play className="h-3.5 w-3.5" />}
                     >
-                      发送
+                      {t('controlPanel.debug.rawCommand.send')}
                     </Button>
                   </div>
                   <div className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-red-600 dark:text-red-400">
                     <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" />
                     {isFirmwareMaintenanceCommand ? (
                       <span className="font-semibold">
-                        固件维护命令 0x{debugCommandByte?.toString(16).toUpperCase().padStart(2, '0')} 会改变设备运行状态；0x03 可能切到固定一挡，0x05 只清除初始化锁存，0x06 会重置四挡转速、启动设置和灯光状态。直接发送不会自动恢复 APP 配置。
+                        {t('controlPanel.debug.rawCommand.maintenanceWarning', {
+                          code: debugCommandByte?.toString(16).toUpperCase().padStart(2, '0') ?? '',
+                        })}
                       </span>
                     ) : isDangerousDebugCommand ? (
                       <span className="font-semibold">
-                        高危命令 0x{debugCommandByte?.toString(16).toUpperCase().padStart(2, '0')}：直接操作固件底层/调试寄存器，误用可能导致设备异常甚至变砖，请确认后再发送。
+                        {t('controlPanel.debug.rawCommand.dangerousWarning', {
+                          code: debugCommandByte?.toString(16).toUpperCase().padStart(2, '0') ?? '',
+                        })}
                       </span>
                     ) : (
-                      <span>原始命令会直接下发到设备固件，错误命令可能导致设备异常，请谨慎操作。</span>
+                      <span>{t('controlPanel.debug.rawCommand.defaultWarning')}</span>
                     )}
                   </div>
                   {debugCommandResult && (

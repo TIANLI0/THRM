@@ -111,14 +111,24 @@ func TestCurveDisplayName(t *testing.T) {
 	t.Cleanup(func() { coremsg.SetLanguage(coremsg.Default) })
 
 	coremsg.SetLanguage(coremsg.ZhCN)
-	if got := curveDisplayName("  "); got != "默认" {
+	if got := curveDisplayName("default", "  "); got != "默认" {
 		t.Errorf("zh 空名称 = %q", got)
 	}
 	coremsg.SetLanguage(coremsg.EnUS)
-	if got := curveDisplayName(""); got != "Default" {
+	if got := curveDisplayName("default", ""); got != "Default" {
 		t.Errorf("en 空名称 = %q", got)
 	}
-	if got := curveDisplayName("夜间静音"); got != "夜间静音" {
+	if got := curveDisplayName("default", "默认"); got != "Default" {
+		t.Errorf("en 默认名称 = %q", got)
+	}
+	if got := curveDisplayName("custom", "默认"); got != "默认" {
+		t.Errorf("自定义方案名 = %q, want 默认", got)
+	}
+	if got := curveDisplayName("default", "夜间静音"); got != "夜间静音" {
 		t.Errorf("用户命名的方案不应翻译，得到 %q", got)
+	}
+	coremsg.SetLanguage(coremsg.RuRU)
+	if got := curveDisplayName("default", "默认"); got != "По умолчанию" {
+		t.Errorf("ru 默认名称 = %q", got)
 	}
 }

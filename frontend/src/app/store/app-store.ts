@@ -17,34 +17,13 @@ import {
 } from '../lib/temperature-history';
 import type { TemperatureHistoryPoint, TimelineEvent } from '../lib/temperature-history';
 import { i18n } from '../lib/i18n';
+import {
+  type StoreMessage,
+  formatBackendMessage,
+  isCoreServiceFailureDetail,
+} from '../lib/backend-message';
 import { toast } from 'sonner';
 import type { DeviceSettings } from '../types/app';
-
-const getBridgeWarningMessage = () => i18n.t('store.bridgeWarning.default');
-
-const getCoreServiceErrorMessage = (detail?: string) => {
-  const trimmed = detail?.trim();
-  if (
-    trimmed?.includes(i18n.t('store.coreService.unavailable')) ||
-    trimmed?.startsWith('核心服务不可用') ||
-    trimmed?.startsWith('Core service is unavailable') ||
-    trimmed?.startsWith('Core サービスを利用できません')
-  ) {
-    return trimmed;
-  }
-  return trimmed
-    ? i18n.t('store.coreService.unavailableWithDetail', { detail: trimmed })
-    : i18n.t('store.coreService.unavailable');
-};
-
-const isCoreServiceFailureDetail = (detail?: string) => {
-  const normalized = detail?.toLowerCase() ?? '';
-  return normalized.includes('core') ||
-    normalized.includes('核心服务') ||
-    normalized.includes('ipc') ||
-    normalized.includes('服务器') ||
-    normalized.includes('服务');
-};
 
 /**
  * 把 next 里与 prev 内容相同的子数组/子对象换成 prev 的引用；整体都相同时直接返回 prev。
@@ -70,9 +49,12 @@ function reuseEqualStructure<T>(prev: unknown, next: T): T {
   return same ? (prev as T) : next;
 }
 
+const defaultBridgeWarning = { key: 'store.bridgeWarning.default' };
+
 const bridgeWarningFor = (data: types.TemperatureData | null) => {
-  const bridgeMessage = data?.bridgeMessage?.trim() ?? '';
-  return data?.bridgeOk === false ? bridgeMessage || getBridgeWarningMessage() : null;
+  if (data?.bridgeOk !== false) return null;
+  const bridgeMessage = data.bridgeMessage?.trim() ?? '';
+  return bridgeMessage || defaultBridgeWarning;
 };
 
 // 把一帧温度追加进会话内历史；未到采样间隔等情况返回原数组，调用方据此判断有没有变化。
@@ -123,10 +105,10 @@ interface AppStore {
   fanData: types.FanData | null;
   temperature: types.TemperatureData | null;
   legionFnQSupported: boolean;
-  bridgeWarning: string | null;
-  coreServiceError: string | null;
+  bridgeWarning: StoreMessage | null;
+  coreServiceError: StoreMessage | null;
   isLoading: boolean;
-  error: string | null;
+  error: StoreMessage | null;
   activeTab: ActiveTab;
   curveFocusTarget: CurveFocusTarget | null;
   sessionHistoryPoints: TemperatureHistoryPoint[];
@@ -297,7 +279,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         deviceService.getStatus() as Promise<DeviceStatusPayload>,
         apiService.getDebugInfo().catch(() => null),
       ]);
-      const coreServiceError = deviceStatus.error ? getCoreServiceErrorMessage(deviceStatus.error) : null;
+      const coreServiceError = deviceStatus.error ? { coreError: deviceStatus.error } : null;
 
       set({
         config: appConfig,
@@ -315,8 +297,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } catch (error) {
       console.error('初始化失败:', error);
       const detail = error instanceof Error ? error.message : undefined;
-      const coreServiceError = isCoreServiceFailureDetail(detail) ? getCoreServiceErrorMessage(detail) : null;
-      set({ error: coreServiceError || i18n.t('store.errors.initializeApp'), coreServiceError });
+      const coreServiceError = isCoreServiceFailureDetail(detail) ? { coreError: detail ?? '' } : null;
+      set({ error: coreServiceError || { key: 'store.errors.initializeApp' }, coreServiceError });
     } finally {
       set({ isLoading: false });
     }
@@ -340,7 +322,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         deviceService.getStatus() as Promise<DeviceStatusPayload>,
         apiService.getDebugInfo().catch(() => null),
       ]);
-      const coreServiceError = deviceStatus.error ? getCoreServiceErrorMessage(deviceStatus.error) : null;
+      const coreServiceError = deviceStatus.error ? { coreError: deviceStatus.error } : null;
 
       set({
         config: appConfig,
@@ -369,7 +351,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const success = await deviceService.connect();
       if (success) {
         const status = await deviceService.getStatus().catch(() => null);
-        const coreServiceError = status?.error ? getCoreServiceErrorMessage(status.error) : null;
+        const coreServiceError = status?.error ? { coreError: status.error } : null;
         set({
           isConnected: true,
           deviceSettings: status?.deviceSettings || null,
@@ -381,7 +363,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       }
     } catch (error) {
       console.error('连接失败:', error);
-      set({ error: i18n.t('store.errors.connectDevice') });
+      set({ error: { key: 'store.errors.connectDevice' } });
     }
   },
 
@@ -484,7 +466,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     unsubscribers.push(
       apiService.onCoreServiceError((message) => {
-        const coreServiceError = getCoreServiceErrorMessage(message);
+        const coreServiceError = { coreError: message };
         // 隐藏期间攒下的旧转速不能在恢复可见时把这里清空的 fanData 又写回去。
         pendingFanData = undefined;
         set({
@@ -604,8 +586,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     unsubscribers.push(
       deviceService.onHotkeyTriggered((payload) => {
-        const message = typeof payload?.message === 'string' ? payload.message : '';
-        if (!message) return;
+        const rawMessage = typeof payload?.message === 'string' ? payload.message : '';
+        if (!rawMessage) return;
+        const message = formatBackendMessage(rawMessage);
         const ok = payload?.success !== false;
         if (ok) {
           toast.success(i18n.t('store.hotkey.successTitle'), { description: message, duration: 2600 });

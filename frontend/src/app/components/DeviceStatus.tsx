@@ -40,6 +40,8 @@ import { useAppStore } from '../store/app-store';
 import { useShallow } from 'zustand/react/shallow';
 import { clipHistoryToRecentWindow, downsampleHistoryPoints, HOME_CHART_WINDOW_MS, type TemperatureHistoryPoint } from '../lib/temperature-history';
 import { getManualGearLabel, getReportedMaxRpm } from '../lib/manualGearPresets';
+import { formatProfileName } from '../lib/profile-name';
+import { formatBackendMessage } from '../lib/backend-message';
 import type { DeviceSettings } from '../types/app';
 import { useTranslation } from 'react-i18next';
 import {
@@ -988,7 +990,7 @@ export default function DeviceStatus({
 }: DeviceStatusProps) {
   const { t } = useTranslation();
   const [bridgeWarningReady, setBridgeWarningReady] = useState(false);
-  const [activeCurveProfileName, setActiveCurveProfileName] = useState('');
+  const [activeCurveProfile, setActiveCurveProfile] = useState<{ id: string; name: string } | null>(null);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeRuntimeStatus | null>(null);
   // 历史快照照旧在首页挂载时就开始拉取（未连接时历史卡片不渲染，不能只靠它触发）。
   const ensureTemperatureHistoryLoaded = useAppStore((state) => state.ensureTemperatureHistoryLoaded);
@@ -1004,10 +1006,11 @@ export default function DeviceStatus({
   // CPU 读不到而 GPU 正常时 bridgeOk 仍为 true——控温靠 GPU 基准依然成立。
   // 但此时 CPU 显示为空必须给出原因和修复入口，否则用户只能看到一个没有任何
   // 解释的"无数据"。因此告警条对这两种情况都要出现。
-  const cpuTempError = telemetry.cpuTempError;
+  const cpuTempError = formatBackendMessage(telemetry.cpuTempError, t);
+  const formattedBridgeMessage = formatBackendMessage(telemetry.bridgeMessage, t);
   const hasBridgeWarning = isConnected && (telemetry.bridgeOk === false || cpuTempError !== '');
   const warningMessage = telemetry.bridgeOk === false
-    ? (telemetry.bridgeMessage || t('deviceStatus.bridgeWarning.default'))
+    ? (formattedBridgeMessage || t('deviceStatus.bridgeWarning.default'))
     : cpuTempError;
 
   useEffect(() => {
@@ -1055,11 +1058,11 @@ export default function DeviceStatus({
         const preferredActiveId = ((config as any).activeFanCurveProfileId || payload?.activeId || profiles[0]?.id || '') as string;
         const activeProfile = profiles.find((p) => p.id === preferredActiveId) ?? profiles[0];
         if (!cancelled) {
-          setActiveCurveProfileName(activeProfile?.name || '');
+          setActiveCurveProfile(activeProfile ? { id: activeProfile.id, name: activeProfile.name || '' } : null);
         }
       } catch {
         if (!cancelled) {
-          setActiveCurveProfileName('');
+          setActiveCurveProfile(null);
         }
       }
     };
@@ -1096,8 +1099,9 @@ export default function DeviceStatus({
     : config.customSpeedEnabled
       ? t('deviceStatus.mode.fixedDescription', { rpm: config.customSpeedRPM || telemetry.modeRpm || '--' })
       : t('deviceStatus.mode.manualDescription');
-  const modeDisplayTitle = activeCurveProfileName
-    ? t('deviceStatus.mode.withProfile', { mode: modeTitle, profile: activeCurveProfileName })
+  const activeCurveProfileDisplayName = activeCurveProfile ? formatProfileName(activeCurveProfile, t) : '';
+  const modeDisplayTitle = activeCurveProfileDisplayName
+    ? t('deviceStatus.mode.withProfile', { mode: modeTitle, profile: activeCurveProfileDisplayName })
     : modeTitle;
   const maxRpmInfo = useMemo(() => getReportedMaxRpm(telemetry.gearSettings, telemetry.maxGear), [telemetry.gearSettings, telemetry.maxGear]);
   const deviceExtremeRPM = deviceSettings?.gearRpmTable?.find((item) => item.label === 'extreme')?.rpm;
@@ -1558,7 +1562,9 @@ export default function DeviceStatus({
                     )}
                     {bridgeStatus.transport && <p>{t('deviceStatus.bridgeWarning.transportLine', { transport: bridgeStatus.transport })}</p>}
                     {bridgeStatus.pipeName && <p>{t('deviceStatus.bridgeWarning.pipeLine', { pipe: bridgeStatus.pipeName })}</p>}
-                    {bridgeStatus.lastError && bridgeStatus.lastError !== telemetry.bridgeMessage && <p>{t('deviceStatus.bridgeWarning.diagnosticsLine', { message: bridgeStatus.lastError })}</p>}
+                    {bridgeStatus.lastError && bridgeStatus.lastError !== telemetry.bridgeMessage && (
+                      <p>{t('deviceStatus.bridgeWarning.diagnosticsLine', { message: formatBackendMessage(bridgeStatus.lastError, t) })}</p>
+                    )}
                   </div>
                 )}
                 <div className="mt-2 flex flex-wrap items-center gap-2">

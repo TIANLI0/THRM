@@ -24,6 +24,7 @@ import type { TimelineEvent } from '../store/app-store';
 import { Input } from '@/components/ui/input';
 import { apiService } from '../services/api';
 import { useLocale } from '../lib/i18n';
+import { formatProfileName } from '../lib/profile-name';
 import type { CurveFocusTarget } from '../store/app-store';
 import * as types from '@go/types';
 import { Clipboard as WailsClipboard } from '@wailsio/runtime';
@@ -263,8 +264,8 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
   ]), [t, locale]);
   const scheduleProfileOptions = useMemo(() => curveProfiles.map((profile) => ({
     value: profile.id,
-    label: profile.name,
-  })), [curveProfiles]);
+    label: formatProfileName(profile, t),
+  })), [curveProfiles, t]);
   const currentScheduleRule = useMemo(() => {
     if (!timeCurveSchedule.enabled) {
       return null;
@@ -1680,7 +1681,7 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
                   hasUnsavedChanges && pendingDeleteProfileId === activeProfileId
                     ? 'fanCurve.profiles.deleteUnsavedDescription'
                     : 'fanCurve.profiles.deleteDescription',
-                  { name: pendingDeleteProfile?.name || '' },
+                  { name: pendingDeleteProfile ? formatProfileName(pendingDeleteProfile, t) : '' },
                 )}
               </DialogDescription>
             </DialogHeader>

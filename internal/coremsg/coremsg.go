@@ -20,6 +20,7 @@ const (
 	EnUS = "en-US"
 	JaJP = "ja-JP"
 	KoKR = "ko-KR"
+	RuRU = "ru-RU"
 
 	// Default 是无法识别语言时的回退：维持引入多语言之前的行为。
 	Default = ZhCN
@@ -27,11 +28,11 @@ const (
 
 // Supported 返回所有支持的语言标签。
 func Supported() []string {
-	return []string{ZhCN, EnUS, JaJP, KoKR}
+	return []string{ZhCN, EnUS, JaJP, KoKR, RuRU}
 }
 
 // Normalize 把任意语言标签规整为受支持的标签，规则与前端 normalizeLocale 相同：
-// 精确匹配优先，其次按 zh/ja/ko/en 前缀归类（zh-TW、en_GB.UTF-8 之类也能落到对应语言）。
+// 精确匹配优先，其次按 zh/ja/ko/ru/en 前缀归类（zh-TW、en_GB.UTF-8 之类也能落到对应语言）。
 // 无法识别时返回 ("", false)，由调用方决定回退策略。
 func Normalize(value string) (string, bool) {
 	value = strings.TrimSpace(value)
@@ -52,6 +53,8 @@ func Normalize(value string) (string, bool) {
 		return JaJP, true
 	case strings.HasPrefix(lowered, "ko"):
 		return KoKR, true
+	case strings.HasPrefix(lowered, "ru"):
+		return RuRU, true
 	case strings.HasPrefix(lowered, "en"):
 		return EnUS, true
 	}

@@ -8,6 +8,7 @@ import { Download, ExternalLink, Rocket } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Browser } from '@wailsio/runtime';
 import { BRAND } from '../lib/brand';
+import { formatBackendMessage } from '../lib/backend-message';
 import { useUpdateStore } from '../store/update-store';
 import { Button } from './ui/index';
 
@@ -75,7 +76,7 @@ export default function UpdateProgress() {
           {stage === 'error' ? (
             <p className="mt-1 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
               {error
-                ? t('aboutPanel.version.installFailed', { error })
+                ? t('aboutPanel.version.installFailed', { error: formatBackendMessage(error, t) })
                 : t('aboutPanel.version.floatErrorTitle')}
             </p>
           ) : stage === 'done' ? (

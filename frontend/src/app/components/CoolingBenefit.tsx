@@ -24,6 +24,7 @@ import { toast } from 'sonner';
 import clsx from 'clsx';
 import * as types from '@go/types';
 import { apiService } from '../services/api';
+import { formatBackendError } from '../lib/backend-message';
 import { useAppStore } from '../store/app-store';
 import { holdCoreTelemetry } from '../hooks/useCoreEventSubscription';
 import { captureFanState, restoreFanState } from '../lib/noise-test';
@@ -69,7 +70,7 @@ interface CoolingBenefitProps {
 }
 
 function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return formatBackendError(error);
 }
 
 function formatMinutes(ms: number) {

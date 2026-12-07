@@ -33,6 +33,7 @@ import {
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { BRAND, websiteChangelogUrl } from '../lib/brand';
+import { formatBackendMessage } from '../lib/backend-message';
 import { fetchJsonWithFallback } from '../lib/fetch-with-fallback';
 import { OPEN_SOURCE_GROUPS, OPEN_SOURCE_TOTAL } from '../lib/open-source-notices';
 import { apiService } from '../services/api';
@@ -539,7 +540,7 @@ export default function AboutPanel() {
       windowRestarting: t('aboutPanel.version.updaterWindowRestarting'),
     });
     if (message) {
-      toast.error(t('aboutPanel.version.installFailed', { error: message }));
+      toast.error(t('aboutPanel.version.installFailed', { error: formatBackendMessage(message, t) }));
     }
   }, [startUpdateDownload, t]);
 
@@ -1534,7 +1535,7 @@ export default function AboutPanel() {
               <div className="flex items-center gap-3 py-3 last:pb-0">
                 <Code2 className="h-4 w-4 shrink-0 text-muted-foreground" />
                 <span className="text-xs font-medium text-foreground">
-                  中文 · English · 日本語
+                  中文 · English · 日本語 · 한국어 · Русский
                 </span>
               </div>
             </div>

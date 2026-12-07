@@ -5,6 +5,7 @@ import clsx from 'clsx';
 import { Plus, Settings2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { formatProfileName } from '../lib/profile-name';
 import { Select } from './ui/index';
 
 export type FanCurveProfileOption = {
@@ -39,8 +40,8 @@ export default function FanCurveProfileSelect({
 }: FanCurveProfileSelectProps) {
   const { t } = useTranslation();
   const options = useMemo(
-    () => profiles.map((profile) => ({ value: profile.id, label: profile.name })),
-    [profiles]
+    () => profiles.map((profile) => ({ value: profile.id, label: formatProfileName(profile, t) })),
+    [profiles, t]
   );
 
   const resolvedPlaceholder = placeholder || t('fanCurveProfileSelect.placeholder');
