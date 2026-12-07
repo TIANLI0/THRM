@@ -129,7 +129,7 @@
       "default": "CPU/GPU 温度读取失败。CPU 温度依赖 PawnIO 驱动读取，可点击“重装 PawnIO”后重启 THRM；若仍不可用，请关闭其它硬件监控工具后重试。"
     },
     "coreService": {
-      "unavailable": "核心服务不可用。请检查 THRM Core.exe 是否被安全软件隔离，或重新安装/恢复 Core 后重试。",
+      "unavailable": "核心服务不可用。请检查 {{executable}} 是否被安全软件隔离，或重新安装/恢复 Core 后重试。",
       "unavailableWithDetail": "核心服务不可用：{{detail}}"
     },
     "errors": {
@@ -1230,6 +1230,7 @@
     },
     "ipc": {
       "timeout": "等待核心服务 IPC 响应超时",
+      "sendTimeout": "发送超时",
       "disconnected": "与核心服务的 IPC 连接已断开",
       "notConnected": "未连接到核心服务",
       "connectFailed": "连接核心服务 IPC 失败: {{detail}}",
@@ -1238,6 +1239,7 @@
     "device": {
       "notReadyOrSuspended": "设备尚未就绪或正在挂起",
       "connectCancelled": "连接尝试已被取消",
+      "readyTimeoutWithDetail": "设备就绪超时：{{detail}}",
       "readyTimeout": "设备就绪超时，未收到有效状态帧",
       "debugModeRequired": "请先开启调试模式",
       "customRpmRejected": "固件拒绝了自定义转速设置",
@@ -1261,6 +1263,9 @@
       "enumerateFailed": "枚举散热器设备节点失败: {{detail}}"
     },
     "pawnio": {
+      "driverMissing": "未安装 PawnIO 驱动",
+      "serviceTimeout": "PawnIO 服务启动超时，已继续使用兼容温度读取",
+      "serviceCheckFailed": "PawnIO 服务检查失败：{{detail}}",
       "alreadyExistsWarning": "PawnIO 安装器返回 183（已存在），已确认系统中仍有 PawnIO 安装记录。",
       "uninstallTimeout": "PawnIO 卸载超时，请稍后检查驱动状态或手动运行安装包",
       "installTimeout": "PawnIO 安装超时，请稍后检查驱动状态或手动运行安装包",
@@ -1280,7 +1285,7 @@
     "update": {
       "unsupportedPlatform": "当前平台暂不支持自动安装更新，请手动下载安装包",
       "unsignedInstaller": "安装包没有有效的数字签名",
-      "publisherMismatch": "安装包的签名者与当前程序不一致",
+      "publisherMismatch": "安装包的签名者（{{installer}}）与当前程序（{{current}}）不一致",
       "tooManyRedirects": "下载重定向次数过多",
       "downloadFailed": "下载失败: {{detail}}",
       "downloadInterrupted": "下载中断: {{detail}}"

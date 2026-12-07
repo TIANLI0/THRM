@@ -329,7 +329,7 @@ func (a *CoreApp) initSystemTray() {
 				if p.ID == "" {
 					continue
 				}
-				options = append(options, tray.CurveOption{ID: p.ID, Name: curveDisplayName(p.Name)})
+				options = append(options, tray.CurveOption{ID: p.ID, Name: curveDisplayName(p.ID, p.Name)})
 			}
 			return options, cfg.ActiveFanCurveProfileID
 		},
@@ -354,7 +354,7 @@ func (a *CoreApp) initSystemTray() {
 				if p.ID == "" {
 					continue
 				}
-				curveOptions = append(curveOptions, tray.CurveOption{ID: p.ID, Name: curveDisplayName(p.Name)})
+				curveOptions = append(curveOptions, tray.CurveOption{ID: p.ID, Name: curveDisplayName(p.ID, p.Name)})
 			}
 
 			return tray.Status{

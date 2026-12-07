@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next';
 import { i18n } from './i18n';
 
-const I18N_KEY_PREFIX = '__thrm_i18n__:';
-const CORE_ERROR_PREFIX = '__thrm_core_error__:';
+// Keep presentation metadata separate from arbitrary text returned by Core.
+export type StoreMessage = string | { key: string } | { coreError: string };
 
 type TranslateFn = (key: string, options?: Record<string, string>) => string;
 
@@ -11,14 +11,6 @@ function resolveTranslator(t?: TFunction): TranslateFn {
     return (key, options) => (options ? String(t(key, options)) : String(t(key)));
   }
   return (key, options) => (options ? String(i18n.t(key, options)) : String(i18n.t(key)));
-}
-
-export function encodeI18nMessage(key: string): string {
-  return `${I18N_KEY_PREFIX}${key}`;
-}
-
-export function encodeCoreServiceError(detail?: string | null): string {
-  return `${CORE_ERROR_PREFIX}${detail?.trim() ?? ''}`;
 }
 
 export function isCoreServiceFailureDetail(detail?: string | null): boolean {
@@ -46,6 +38,7 @@ const EXACT_MESSAGE_KEYS: Record<string, string> = {
   '桥接程序输出流已关闭': 'backendMessages.bridge.outputClosed',
   '桥接程序在输出启动握手前已退出': 'backendMessages.bridge.exitedBeforeHandshake',
   '启动桥接程序失败': 'backendMessages.bridge.startFailed',
+  'LibreHardwareMonitor 暂未返回有效温度传感器': 'backendMessages.bridge.noSensorsFound',
   'LibreHardwareMonitor 未发现有效温度传感器': 'backendMessages.bridge.noSensorsFound',
   '连续读取失败，正在重新初始化温度监控并重新获取硬件句柄...': 'backendMessages.bridge.reinitializing',
 
@@ -105,62 +98,38 @@ const EXACT_MESSAGE_KEYS: Record<string, string> = {
   '尚无可导出的散热收益数据': 'backendMessages.coolingBenefit.nothingToExport',
 };
 
-function formatCoreServiceErrorInternal(detail: string | null | undefined, translate: TranslateFn): string {
-  const raw = detail?.trim() ?? '';
-  if (!raw) {
-    return translate('store.coreService.unavailable');
+function formatHardwareDetail(detail: string, translate: TranslateFn): string {
+  // BuildHardwareMonitorError joins the exception and PawnIO status in this order.
+  const match = detail.match(/^(?:([\s\S]+?)；)?PawnIO (驱动未安装，无法读取 CPU 温度：[\s\S]*|服务启动超时，可能正被系统或其它硬件监控工具占用；已继续使用兼容温度读取|服务检查失败: ([\s\S]+))$/);
+  if (!match) {
+    return Object.hasOwn(EXACT_MESSAGE_KEYS, detail) ? translate(EXACT_MESSAGE_KEYS[detail]) : detail;
   }
 
-  // Unwrap hardcoded Chinese wrapper emitted by guiapp/ipc_client.go
-  if (/^核心服务不可用。请检查\s+.+?\s+是否仍在安装目录中，或是否被安全软件隔离。$/.test(raw)) {
-    return translate('store.coreService.unavailable');
-  }
-  const wrappedMatch = raw.match(
-    /^核心服务不可用[：:]\s*(.+?)。请检查\s+.+?\s+是否仍在安装目录中，或是否被安全软件隔离。$/,
-  );
-  if (wrappedMatch) {
-    const inner = formatBackendMessageInternal(wrappedMatch[1], translate, 1);
-    return translate('store.coreService.unavailableWithDetail', { detail: inner });
-  }
-
-  const unavailableText = translate('store.coreService.unavailable');
-  if (raw.includes(unavailableText)) {
-    return raw;
-  }
-
-  return translate('store.coreService.unavailableWithDetail', {
-    detail: formatBackendMessageInternal(raw, translate, 1),
-  });
+  const status = match[3]
+    ? translate('backendMessages.pawnio.serviceCheckFailed', { detail: match[3] })
+    : translate(match[2].startsWith('驱动未安装') ? 'backendMessages.pawnio.driverMissing' : 'backendMessages.pawnio.serviceTimeout');
+  return match[1] ? match[1] + ' · ' + status : status;
 }
 
-export function formatCoreServiceErrorMessage(detail?: string | null, t?: TFunction): string {
-  return formatCoreServiceErrorInternal(detail, resolveTranslator(t));
-}
+// guiapp includes the platform's Core executable in this recovery instruction.
+const coreUnavailable = /^核心服务不可用(?:[：:]\s*([\s\S]+?))?。请检查\s+(.+?)\s+是否仍在安装目录中，或是否被安全软件隔离。$/;
 
 function formatBackendMessageInternal(raw: string, translate: TranslateFn, depth: number): string {
   const trimmed = raw.trim();
   if (!trimmed || depth > 3) {
-    return trimmed;
+    return raw;
   }
 
-  if (trimmed.startsWith(I18N_KEY_PREFIX)) {
-    return translate(trimmed.slice(I18N_KEY_PREFIX.length));
+  if (Object.hasOwn(EXACT_MESSAGE_KEYS, trimmed)) {
+    return translate(EXACT_MESSAGE_KEYS[trimmed]);
   }
 
-  if (trimmed.startsWith(CORE_ERROR_PREFIX)) {
-    return formatCoreServiceErrorInternal(trimmed.slice(CORE_ERROR_PREFIX.length), translate);
-  }
-
-  const exactKey = EXACT_MESSAGE_KEYS[trimmed];
-  if (exactKey) {
-    return translate(exactKey);
-  }
-
-  // Hardcoded Chinese core service wrapper arriving outside encodeCoreServiceError
-  if (
-    /^核心服务不可用(?:[：:].+)?。请检查\s+.+?\s+是否仍在安装目录中，或是否被安全软件隔离。$/.test(trimmed)
-  ) {
-    return formatCoreServiceErrorInternal(trimmed, translate);
+  const coreMatch = trimmed.match(coreUnavailable);
+  if (coreMatch) {
+    const guidance = translate('store.coreService.unavailable', { executable: coreMatch[2] });
+    return coreMatch[1]
+      ? guidance + ' ' + formatBackendMessageInternal(coreMatch[1], translate, depth + 1)
+      : guidance;
   }
 
   // Device safe-fallback error
@@ -190,10 +159,10 @@ function formatBackendMessageInternal(raw: string, translate: TranslateFn, depth
     return translate('backendMessages.bridge.readFailed');
   }
 
-  const cpuWithDetailMatch = trimmed.match(/^未读取到 CPU 温度（硬件监控信息:\s*(.+?)）[；;]/);
+  const cpuWithDetailMatch = trimmed.match(/^未读取到 CPU 温度（硬件监控信息:\s*([\s\S]+)）[；;]/);
   if (cpuWithDetailMatch) {
     return translate('backendMessages.bridge.cpuTempReadFailedWithDetail', {
-      detail: formatBackendMessageInternal(cpuWithDetailMatch[1], translate, depth + 1),
+      detail: formatHardwareDetail(cpuWithDetailMatch[1], translate),
     });
   }
 
@@ -201,10 +170,10 @@ function formatBackendMessageInternal(raw: string, translate: TranslateFn, depth
     return translate('backendMessages.bridge.cpuTempReadFailed');
   }
 
-  const tempWithDetailMatch = trimmed.match(/^未读取到有效的 CPU\/GPU 温度[；;]硬件监控信息:\s*([^；;]+)/);
+  const tempWithDetailMatch = trimmed.match(/^未读取到有效的 CPU\/GPU 温度[；;]硬件监控信息:\s*([\s\S]+)[；;]CPU 温度依赖 PawnIO/);
   if (tempWithDetailMatch) {
     return translate('backendMessages.bridge.tempReadFailedWithDetail', {
-      detail: formatBackendMessageInternal(tempWithDetailMatch[1], translate, depth + 1),
+      detail: formatHardwareDetail(tempWithDetailMatch[1], translate),
     });
   }
 
@@ -272,12 +241,12 @@ function formatBackendMessageInternal(raw: string, translate: TranslateFn, depth
     });
   }
 
-  if (trimmed.startsWith('等待 IPC 响应超时')) {
-    return translate('backendMessages.ipc.timeout');
-  }
-
-  if (trimmed.startsWith('IPC 连接已断开')) {
-    return translate('backendMessages.ipc.disconnected');
+  const ipcStatus = trimmed.match(/^(等待 IPC 响应超时|IPC 连接已断开)(?:[：:]\s*([\s\S]+))?$/);
+  if (ipcStatus) {
+    const key = ipcStatus[1] === 'IPC 连接已断开' ? 'disconnected' : 'timeout';
+    const label = translate('backendMessages.ipc.' + key);
+    const detail = ipcStatus[2]?.replace(/ 发送超时$/, ' (' + translate('backendMessages.ipc.sendTimeout') + ')');
+    return detail ? label + ': ' + detail : label;
   }
 
   const ipcConnectMatch = trimmed.match(/^连接 IPC 服务器失败[：:]\s*(.+)$/);
@@ -291,8 +260,11 @@ function formatBackendMessageInternal(raw: string, translate: TranslateFn, depth
   }
 
   // Device ready timeout with detail
-  if (trimmed.startsWith('就绪超时')) {
-    return translate('backendMessages.device.readyTimeout');
+  const readyTimeout = trimmed.match(/^就绪超时[：:]\s*([\s\S]+)$/);
+  if (readyTimeout) {
+    return translate('backendMessages.device.readyTimeoutWithDetail', {
+      detail: formatBackendMessageInternal(readyTimeout[1], translate, depth + 1),
+    });
   }
 
   // Flydigi compat enumerate error
@@ -302,14 +274,14 @@ function formatBackendMessageInternal(raw: string, translate: TranslateFn, depth
   }
 
   // PawnIO installer messages
-  if (trimmed.startsWith('未找到 PawnIO 安装包')) {
-    return translate('backendMessages.pawnio.installerNotFound');
+  const missingInstaller = trimmed.match(/^未找到 PawnIO 安装包，已尝试路径:\s*(.+)$/);
+  if (missingInstaller) {
+    return translate('backendMessages.pawnio.installerNotFound') + ': ' + missingInstaller[1];
   }
-  if (trimmed.startsWith('PawnIO 卸载超时')) {
-    return translate('backendMessages.pawnio.uninstallTimeout');
-  }
-  if (trimmed.startsWith('PawnIO 安装超时')) {
-    return translate('backendMessages.pawnio.installTimeout');
+  const pawnTimeout = trimmed.match(/^PawnIO (卸载|安装)超时，请稍后检查驱动状态或手动运行 (.+)$/);
+  if (pawnTimeout) {
+    const key = pawnTimeout[1] === '安装' ? 'installTimeout' : 'uninstallTimeout';
+    return translate('backendMessages.pawnio.' + key) + ': ' + pawnTimeout[2];
   }
   const pawnInstallFailMatch = trimmed.match(/^PawnIO 安装失败[：:]\s*(.+)$/);
   if (pawnInstallFailMatch) {
@@ -321,8 +293,13 @@ function formatBackendMessageInternal(raw: string, translate: TranslateFn, depth
   }
 
   // Updater messages
-  if (trimmed.startsWith('安装包的签名者与当前程序不一致')) {
-    return translate('backendMessages.update.publisherMismatch');
+  const publisherMismatch = trimmed.match(/^安装包的签名者与当前程序不一致: 安装包为 (.+)，当前程序为 (.+)$/);
+  if (publisherMismatch) {
+    return translate('backendMessages.update.publisherMismatch', { installer: publisherMismatch[1], current: publisherMismatch[2] });
+  }
+  const invalidSignature = trimmed.match(/^安装包没有有效的数字签名[：:]\s*([\s\S]+)$/);
+  if (invalidSignature) {
+    return translate('backendMessages.update.unsignedInstaller') + ': ' + invalidSignature[1];
   }
   const dlFailMatch = trimmed.match(/^下载失败[：:]\s*(.+)$/);
   if (dlFailMatch) {
@@ -341,6 +318,17 @@ export function formatBackendMessage(message?: string | null, t?: TFunction): st
     return '';
   }
   return formatBackendMessageInternal(message, resolveTranslator(t), 0);
+}
+
+export function formatStoreMessage(message: StoreMessage | null, t: TFunction): string | null {
+  if (message === null) return null;
+  if (typeof message === 'string') return formatBackendMessage(message, t);
+  if ('key' in message) return t(message.key);
+
+  const raw = message.coreError.trim();
+  if (!raw) return t('deviceStatus.hero.coreUnavailable');
+  const detail = formatBackendMessage(raw, t);
+  return coreUnavailable.test(raw) ? detail : t('store.coreService.unavailableWithDetail', { detail });
 }
 
 export function formatBackendError(error: unknown, t?: TFunction): string {

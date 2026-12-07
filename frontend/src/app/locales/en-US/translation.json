@@ -129,7 +129,7 @@
       "default": "CPU/GPU temperature reading failed. CPU temperature is read through the PawnIO driver — click \"Reinstall PawnIO\" and then restart THRM. If it still fails, close other hardware monitoring tools and try again."
     },
     "coreService": {
-      "unavailable": "Core service is unavailable. Check whether THRM Core.exe was quarantined by security software, or restore/reinstall Core and try again.",
+      "unavailable": "Core service is unavailable. Check whether {{executable}} was quarantined by security software, or restore/reinstall Core and try again.",
       "unavailableWithDetail": "Core service is unavailable: {{detail}}"
     },
     "errors": {
@@ -1230,6 +1230,7 @@
     },
     "ipc": {
       "timeout": "Timed out waiting for Core service IPC response",
+      "sendTimeout": "Send timed out",
       "disconnected": "IPC connection to Core service was closed",
       "notConnected": "Not connected to Core service",
       "connectFailed": "Failed to connect to Core service IPC: {{detail}}",
@@ -1238,6 +1239,7 @@
     "device": {
       "notReadyOrSuspended": "Device is not ready or is currently suspended",
       "connectCancelled": "Connection attempt was cancelled",
+      "readyTimeoutWithDetail": "Device readiness timed out: {{detail}}",
       "readyTimeout": "Device readiness timed out without a valid status frame",
       "debugModeRequired": "Please enable Debug Mode first",
       "customRpmRejected": "Firmware rejected the custom RPM setting",
@@ -1261,6 +1263,9 @@
       "enumerateFailed": "Failed to enumerate cooler device nodes: {{detail}}"
     },
     "pawnio": {
+      "driverMissing": "PawnIO driver is not installed",
+      "serviceTimeout": "PawnIO service startup timed out. Using fallback temperature readings.",
+      "serviceCheckFailed": "PawnIO service check failed: {{detail}}",
       "alreadyExistsWarning": "PawnIO installer returned 183 (already exists); an existing PawnIO installation was detected.",
       "uninstallTimeout": "PawnIO uninstallation timed out; check the driver status or run the installer manually",
       "installTimeout": "PawnIO installation timed out; check the driver status or run the installer manually",
@@ -1280,7 +1285,7 @@
     "update": {
       "unsupportedPlatform": "Automatic update installation is not supported on this platform; please download the package manually",
       "unsignedInstaller": "The installer does not have a valid digital signature",
-      "publisherMismatch": "Installer publisher does not match the current application",
+      "publisherMismatch": "Installer publisher ({{installer}}) does not match the current application ({{current}})",
       "tooManyRedirects": "Too many download redirects",
       "downloadFailed": "Download failed: {{detail}}",
       "downloadInterrupted": "Download interrupted: {{detail}}"

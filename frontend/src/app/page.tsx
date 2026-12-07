@@ -15,7 +15,7 @@ import { useAppBootstrap } from './hooks/useAppBootstrap';
 import { useCoreEventSubscription } from './hooks/useCoreEventSubscription';
 import { useAppStore } from './store/app-store';
 import { useLocale } from './lib/i18n';
-import { formatBackendMessage } from './lib/backend-message';
+import { formatStoreMessage } from './lib/backend-message';
 
 const FanCurve = dynamic(() => import('./components/FanCurve'), { ssr: false });
 const ControlPanel = dynamic(() => import('./components/ControlPanel'), { ssr: false });
@@ -72,9 +72,9 @@ export default function Home() {
     return <AppLoadingSkeleton />;
   }
 
-  const formattedError = view.error ? formatBackendMessage(view.error, t) : null;
-  const formattedBridgeWarning = view.bridgeWarning ? formatBackendMessage(view.bridgeWarning, t) : null;
-  const formattedCoreServiceError = view.coreServiceError ? formatBackendMessage(view.coreServiceError, t) : null;
+  const formattedError = formatStoreMessage(view.error, t);
+  const formattedBridgeWarning = formatStoreMessage(view.bridgeWarning, t);
+  const formattedCoreServiceError = formatStoreMessage(view.coreServiceError, t);
 
   // 没拿到核心配置就不能渲染可编辑界面：页面会退回全零的 new AppConfig()，
   // 用户随手改一个开关就会把这份零值配置整份写回核心。error 可能已被后续的

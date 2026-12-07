@@ -18,8 +18,7 @@ import {
 import type { TemperatureHistoryPoint, TimelineEvent } from '../lib/temperature-history';
 import { i18n } from '../lib/i18n';
 import {
-  encodeCoreServiceError,
-  encodeI18nMessage,
+  type StoreMessage,
   formatBackendMessage,
   isCoreServiceFailureDetail,
 } from '../lib/backend-message';
@@ -50,10 +49,12 @@ function reuseEqualStructure<T>(prev: unknown, next: T): T {
   return same ? (prev as T) : next;
 }
 
+const defaultBridgeWarning = { key: 'store.bridgeWarning.default' };
+
 const bridgeWarningFor = (data: types.TemperatureData | null) => {
   if (data?.bridgeOk !== false) return null;
   const bridgeMessage = data.bridgeMessage?.trim() ?? '';
-  return bridgeMessage || encodeI18nMessage('store.bridgeWarning.default');
+  return bridgeMessage || defaultBridgeWarning;
 };
 
 // 把一帧温度追加进会话内历史；未到采样间隔等情况返回原数组，调用方据此判断有没有变化。
@@ -104,10 +105,10 @@ interface AppStore {
   fanData: types.FanData | null;
   temperature: types.TemperatureData | null;
   legionFnQSupported: boolean;
-  bridgeWarning: string | null;
-  coreServiceError: string | null;
+  bridgeWarning: StoreMessage | null;
+  coreServiceError: StoreMessage | null;
   isLoading: boolean;
-  error: string | null;
+  error: StoreMessage | null;
   activeTab: ActiveTab;
   curveFocusTarget: CurveFocusTarget | null;
   sessionHistoryPoints: TemperatureHistoryPoint[];
@@ -278,7 +279,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         deviceService.getStatus() as Promise<DeviceStatusPayload>,
         apiService.getDebugInfo().catch(() => null),
       ]);
-      const coreServiceError = deviceStatus.error ? encodeCoreServiceError(deviceStatus.error) : null;
+      const coreServiceError = deviceStatus.error ? { coreError: deviceStatus.error } : null;
 
       set({
         config: appConfig,
@@ -296,8 +297,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } catch (error) {
       console.error('初始化失败:', error);
       const detail = error instanceof Error ? error.message : undefined;
-      const coreServiceError = isCoreServiceFailureDetail(detail) ? encodeCoreServiceError(detail) : null;
-      set({ error: coreServiceError || encodeI18nMessage('store.errors.initializeApp'), coreServiceError });
+      const coreServiceError = isCoreServiceFailureDetail(detail) ? { coreError: detail ?? '' } : null;
+      set({ error: coreServiceError || { key: 'store.errors.initializeApp' }, coreServiceError });
     } finally {
       set({ isLoading: false });
     }
@@ -321,7 +322,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         deviceService.getStatus() as Promise<DeviceStatusPayload>,
         apiService.getDebugInfo().catch(() => null),
       ]);
-      const coreServiceError = deviceStatus.error ? encodeCoreServiceError(deviceStatus.error) : null;
+      const coreServiceError = deviceStatus.error ? { coreError: deviceStatus.error } : null;
 
       set({
         config: appConfig,
@@ -350,7 +351,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const success = await deviceService.connect();
       if (success) {
         const status = await deviceService.getStatus().catch(() => null);
-        const coreServiceError = status?.error ? encodeCoreServiceError(status.error) : null;
+        const coreServiceError = status?.error ? { coreError: status.error } : null;
         set({
           isConnected: true,
           deviceSettings: status?.deviceSettings || null,
@@ -362,7 +363,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       }
     } catch (error) {
       console.error('连接失败:', error);
-      set({ error: encodeI18nMessage('store.errors.connectDevice') });
+      set({ error: { key: 'store.errors.connectDevice' } });
     }
   },
 
@@ -465,7 +466,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     unsubscribers.push(
       apiService.onCoreServiceError((message) => {
-        const coreServiceError = encodeCoreServiceError(message);
+        const coreServiceError = { coreError: message };
         // 隐藏期间攒下的旧转速不能在恢复可见时把这里清空的 fanData 又写回去。
         pendingFanData = undefined;
         set({

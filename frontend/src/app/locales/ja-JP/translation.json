@@ -129,7 +129,7 @@
       "default": "CPU/GPU 温度の取得に失敗しました。CPU 温度は PawnIO ドライバー経由で取得します。「PawnIO を再インストール」をクリックしてから THRM を再起動してください。それでも解決しない場合は、他のハードウェアモニタリングソフトを終了して再試行してください。"
     },
     "coreService": {
-      "unavailable": "Core サービスを利用できません。THRM Core.exe がセキュリティソフトに隔離されていないか確認するか、Core を復元/再インストールしてから再試行してください。",
+      "unavailable": "Core サービスを利用できません。{{executable}} がセキュリティソフトに隔離されていないか確認するか、Core を復元/再インストールしてから再試行してください。",
       "unavailableWithDetail": "Core サービスを利用できません: {{detail}}"
     },
     "errors": {
@@ -1230,6 +1230,7 @@
     },
     "ipc": {
       "timeout": "Core サービス IPC 応答の待機がタイムアウトしました",
+      "sendTimeout": "送信タイムアウト",
       "disconnected": "Core サービスとの IPC 接続が切断されました",
       "notConnected": "Core サービスに接続されていません",
       "connectFailed": "Core サービス IPC への接続に失敗しました: {{detail}}",
@@ -1238,6 +1239,7 @@
     "device": {
       "notReadyOrSuspended": "デバイスの準備ができていないか、スリープ中です",
       "connectCancelled": "接続試行がキャンセルされました",
+      "readyTimeoutWithDetail": "デバイスの準備がタイムアウトしました：{{detail}}",
       "readyTimeout": "デバイスの準備がタイムアウトしました（有効なステータスフレーム未受信）",
       "debugModeRequired": "先にデバッグモードを有効にしてください",
       "customRpmRejected": "ファームウェアがカスタム回転数の設定を拒否しました",
@@ -1261,6 +1263,9 @@
       "enumerateFailed": "クーラーデバイスノードの列挙に失敗しました: {{detail}}"
     },
     "pawnio": {
+      "driverMissing": "PawnIO ドライバーがインストールされていません",
+      "serviceTimeout": "PawnIO サービスの起動がタイムアウトしたため、代替の温度取得方法を使用します",
+      "serviceCheckFailed": "PawnIO サービスの確認に失敗しました：{{detail}}",
       "alreadyExistsWarning": "PawnIO インストーラーが 183（既存）を返しました。システムに PawnIO のインストール記録が残っています。",
       "uninstallTimeout": "PawnIO のアンインストールがタイムアウトしました。ドライバー状態を確認するか手動で実行してください",
       "installTimeout": "PawnIO のインストールがタイムアウトしました。ドライバー状態を確認するか手動で実行してください",
@@ -1280,7 +1285,7 @@
     "update": {
       "unsupportedPlatform": "このプラットフォームは自動更新インストールに対応していません。手動でダウンロードしてください",
       "unsignedInstaller": "インストーラーに有効なデジタル署名がありません",
-      "publisherMismatch": "インストーラーの署名者が現在のアプリと一致しません",
+      "publisherMismatch": "インストーラーの発行元（{{installer}}）が現在のアプリ（{{current}}）と一致しません",
       "tooManyRedirects": "リダイレクト回数が多すぎます",
       "downloadFailed": "ダウンロードに失敗しました: {{detail}}",
       "downloadInterrupted": "ダウンロードが中断されました: {{detail}}"

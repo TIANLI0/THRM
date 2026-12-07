@@ -6,5 +6,5 @@ export function formatProfileName(
   if (!raw || (profile?.id === 'default' && raw === '默认')) {
     return t('fanCurve.profiles.defaultName');
   }
-  return raw;
+  return profile?.name ?? '';
 }
