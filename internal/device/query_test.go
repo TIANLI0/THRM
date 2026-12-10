@@ -1,10 +1,13 @@
 package device
 
 import (
+	"errors"
+	"slices"
 	"testing"
 
 	"github.com/TIANLI0/THRM/internal/deviceproto"
 	"github.com/TIANLI0/THRM/internal/types"
+	"github.com/sstallion/go-hid"
 )
 
 func TestQueryResponseFramesFiltersUnrelatedTraffic(t *testing.T) {
@@ -161,5 +164,44 @@ func TestGearLimitsFollowControllerTier(t *testing.T) {
 		if got := MaxGearForGearRPMCommand(test.tier); got != test.gearRPMCmd {
 			t.Errorf("tier %d: 0x26 最高挡位 = %d, want %d", test.tier, got, test.gearRPMCmd)
 		}
+	}
+}
+
+func TestHIDLightStripCommandsByModel(t *testing.T) {
+	for _, tc := range []struct {
+		pid   uint16
+		strip bool
+	}{
+		{ProductIDBS2, false}, {ProductIDBS3, false},
+		{ProductIDBS2PRO, true}, {ProductIDBS3PRO, true},
+	} {
+		t.Run(modelNameForProductID(tc.pid), func(t *testing.T) {
+			m := NewManager(nil)
+			m.productID = tc.pid
+			m.deviceType = types.DeviceTypeHID
+			commands := hidSettingsQueryCommands(tc.pid)
+			if m.HasLightStrip() != tc.strip || slices.Contains(commands, deviceproto.CmdRGBStatus) != tc.strip {
+				t.Fatalf("unexpected light strip capabilities for product %#x", tc.pid)
+			}
+			if !slices.Contains(commands, deviceproto.CmdQueryFirmwareVersion) || !slices.Contains(commands, deviceproto.CmdQueryGearRPMTable) {
+				t.Fatal("missing firmware or gear query")
+			}
+			if !tc.strip {
+				// A poisoned writer fails before native I/O. Optional power operations
+				// on stripless models should succeed without ever reaching that writer.
+				m.isConnected = true
+				m.device = new(hid.Device)
+				m.hidWritePoisoned = errors.New("unexpected HID write")
+				if !m.SetRGBOn() || !m.SetRGBOff() || m.hasRGBEnabled {
+					t.Fatal("unexpected RGB write or cache change")
+				}
+				if err := m.SetLightStrip(types.LightStripConfig{Mode: "smart_temp"}); err == nil || errors.Is(err, m.hidWritePoisoned) {
+					t.Fatalf("unsupported smart lighting should be rejected before writing: %v", err)
+				}
+				if err := m.UpdateSmartTemperatureLight(85); err != nil {
+					t.Fatalf("unexpected smart lighting update: %v", err)
+				}
+			}
+		})
 	}
 }

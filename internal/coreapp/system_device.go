@@ -971,7 +971,7 @@ func (a *CoreApp) connectDeviceOnce(generation uint64, manual bool) bool {
 
 		// BS1 的灯光输出在关机时被关掉了，这里只重新打开输出开关，
 		// 沿用设备 flash 里已经存好的灯效程序——不重传那 19 帧，也就不会多写一次闪存。
-		// BS2/BS3 由下面的 applyConfiguredLightStrip 完整重放，不需要这一步。
+		// Pro 型号在下面单独重放灯带设置。
 		if a.deviceManager.IsBS1() && a.configManager.Get().LightStrip.Mode != "off" && a.lockDeviceControlIfReady() {
 			if a.deviceManager.SetRGBOn() {
 				a.logInfo("已恢复灯光输出")
@@ -1011,9 +1011,9 @@ func (a *CoreApp) connectDeviceOnce(generation uint64, manual bool) bool {
 		}
 		a.recordTimelineEvent(types.TimelineEventTypeMode, types.TimelineKeyDeviceConnected)
 
-		// BS1 不支持灯带。配置写入只能在连接已就绪时发生，
+		// 只在带灯带的 Pro 型号上重放配置。写入必须等连接就绪，
 		// 以避免对休眠后仍在初始化的 HID 句柄发包。
-		if !a.deviceManager.IsBS1() && a.lockDeviceControlIfReady() {
+		if a.deviceManager.HasLightStrip() && a.lockDeviceControlIfReady() {
 			if err := a.applyConfiguredLightStrip(); err != nil {
 				a.logError("应用灯带配置失败: %v", err)
 			}
@@ -1185,7 +1185,7 @@ func (a *CoreApp) replayDeviceConfigLocked(reason string, includeLightStrip bool
 		}
 	}
 
-	// 以下功能仅 BS2/BS2PRO 支持
+	// BS2/BS3 系列都支持挡位灯和智能启停。
 	if !a.deviceManager.IsBS1() {
 		// true 和 false 都必须重放，否则固件保留的旧状态会与 App 配置相反。
 		a.logInfo("重新应用挡位灯: %t", cfg.GearLight)
@@ -1196,7 +1196,7 @@ func (a *CoreApp) replayDeviceConfigLocked(reason string, includeLightStrip bool
 			replayErrors = append(replayErrors, fmt.Errorf("重新应用智能启停失败: %s", cfg.SmartStartStop))
 		}
 
-		if includeLightStrip {
+		if includeLightStrip && a.deviceManager.HasLightStrip() {
 			if err := a.applyConfiguredLightStrip(); err != nil {
 				replayErrors = append(replayErrors, fmt.Errorf("重新应用灯带配置: %w", err))
 			}

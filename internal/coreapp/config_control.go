@@ -524,9 +524,9 @@ func (a *CoreApp) SetLightStrip(lightCfg types.LightStripConfig) error {
 	return nil
 }
 
-// GetSmartLightStatus 返回智能温控灯效当前落在哪一段。BS1 没有灯带，恒为未生效。
+// GetSmartLightStatus 返回智能温控灯效当前区间。没有灯带时返回未生效状态。
 func (a *CoreApp) GetSmartLightStatus() types.SmartTempLightStatus {
-	if a.deviceManager.IsBS1() {
+	if !a.deviceManager.HasLightStrip() {
 		return types.SmartTempLightStatus{BandIndex: -1}
 	}
 	return a.deviceManager.SmartTempLightStatus()

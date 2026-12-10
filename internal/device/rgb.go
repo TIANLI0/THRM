@@ -52,6 +52,16 @@ type lightCommand struct {
 	payload []byte
 }
 
+// Only the Pro HID models have a programmable light strip. The BS1 BLE
+// manager handles its own lighting commands and status queries separately.
+func hasHIDLightStrip(productID uint16) bool {
+	return productID == ProductIDBS2PRO || productID == ProductIDBS3PRO
+}
+
+func (m *Manager) HasLightStrip() bool {
+	return hasHIDLightStrip(m.GetProductID())
+}
+
 // SetLightStrip 设置灯带模式
 func (m *Manager) SetLightStrip(cfg types.LightStripConfig) error {
 	m.mutex.Lock()
@@ -62,6 +72,9 @@ func (m *Manager) SetLightStrip(cfg types.LightStripConfig) error {
 	// 而本函数已持有写锁，RWMutex 不可重入，调用会直接自死锁。
 	if !m.isConnected || (m.device == nil && m.deviceType != types.DeviceTypeBLE) {
 		return fmt.Errorf("设备未连接")
+	}
+	if m.deviceType != types.DeviceTypeBLE && !hasHIDLightStrip(m.productID) {
+		return fmt.Errorf("设备 %s 不支持灯带", modelNameForProductID(m.productID))
 	}
 	if err := m.setLightStripLocked(cfg); err != nil {
 		return err
@@ -150,6 +163,10 @@ func (m *Manager) setRGBOffLocked() error {
 // 灯效都要先关再开，等于凭空产生两次闪存擦写；重连重放时更是每次都重复一遍。
 // 缓存设备侧的当前值并跳过重复写入，是主机端唯一能做的缓解。
 func (m *Manager) setRGBEnableLocked(enabled bool) error {
+	// Power transitions restore output switches for every connected device.
+	if m.deviceType != types.DeviceTypeBLE && !hasHIDLightStrip(m.productID) {
+		return nil
+	}
 	if m.hasRGBEnabled && m.rgbEnabled == enabled {
 		m.logDebug("灯效开关已是 %t，跳过一次固件闪存写入", enabled)
 		return nil
@@ -497,12 +514,15 @@ func smartLightActivationSequence(preset byte) []lightCommand {
 // configured temperature bands. It sends nothing while another light mode is
 // active or while the temperature stays inside the current band's hysteresis.
 func (m *Manager) UpdateSmartTemperatureLight(temperature int) error {
-	if m.IsBS1() || temperature <= 0 {
+	if temperature <= 0 {
 		return nil
 	}
 
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
+	if !hasHIDLightStrip(m.productID) {
+		return nil
+	}
 	if !m.isConnected || m.device == nil {
 		return fmt.Errorf("设备未连接")
 	}
