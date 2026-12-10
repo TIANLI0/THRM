@@ -41,7 +41,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { clipHistoryToRecentWindow, downsampleHistoryPoints, HOME_CHART_WINDOW_MS, type TemperatureHistoryPoint } from '../lib/temperature-history';
 import { getManualGearLabel, getReportedMaxRpm } from '../lib/manualGearPresets';
 import { formatProfileName } from '../lib/profile-name';
-import { formatBackendMessage } from '../lib/backend-message';
+import { formatBackendError, formatBackendMessage } from '../lib/backend-message';
 import type { DeviceSettings } from '../types/app';
 import { useTranslation } from 'react-i18next';
 import {
@@ -1078,7 +1078,7 @@ export default function DeviceStatus({
       await apiService.setAutoControl(enabled);
       onConfigChange(types.AppConfig.createFrom({ ...config, autoControl: enabled }));
     } catch (err) {
-      console.error('设置智能变频失败:', err);
+      toast.error(formatBackendError(err, t));
     }
   };
 

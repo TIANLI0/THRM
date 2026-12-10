@@ -4,6 +4,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/TIANLI0/THRM/internal/appmeta"
 	"github.com/TIANLI0/THRM/internal/autostart"
 	"github.com/TIANLI0/THRM/internal/config"
 	"github.com/TIANLI0/THRM/internal/curveprofiles"
@@ -16,6 +17,17 @@ import (
 	"github.com/TIANLI0/THRM/internal/types"
 	"github.com/TIANLI0/THRM/internal/version"
 )
+
+func (a *CoreApp) toggleAutoControlFromTray() bool {
+	target := !a.configManager.Get().AutoControl
+	if err := a.SetAutoControl(target); err != nil {
+		a.logError("托盘切换智能变频失败: %v", err)
+		if a.notifier != nil {
+			a.notifier.Notify(appmeta.AppName, hotkeyErrorMessage(err))
+		}
+	}
+	return a.configManager.Get().AutoControl
+}
 
 // Start 启动核心服务
 func (a *CoreApp) Start() error {
@@ -308,12 +320,7 @@ func (a *CoreApp) initSystemTray() {
 	a.trayManager.SetCallbacks(
 		a.onShowWindowRequest,
 		a.onQuitRequest,
-		func() bool {
-			cfg := a.configManager.Get()
-			newState := !cfg.AutoControl
-			a.SetAutoControl(newState)
-			return newState
-		},
+		a.toggleAutoControlFromTray,
 		func(profileID string) string {
 			profile, err := a.SetActiveFanCurveProfile(profileID)
 			if err != nil {

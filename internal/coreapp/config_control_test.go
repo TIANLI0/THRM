@@ -162,3 +162,22 @@ func TestUpdateConfigKeepsCoreLearnedOffsets(t *testing.T) {
 		t.Fatalf("学习偏移被 GUI 副本回退: %v", got.SmartControl.LearnedOffsets)
 	}
 }
+
+func TestTrayAutoControlReflectsAppliedState(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("HOME", dir)
+	app := &CoreApp{configManager: config.NewManager(dir, nil)}
+	cfg := types.GetDefaultConfig(false)
+	cfg.AutoControl = false
+	cfg.CustomSpeedEnabled = true
+	app.configManager.Set(cfg)
+	if app.toggleAutoControlFromTray() || app.configManager.Get().AutoControl {
+		t.Fatal("tray reported smart control enabled while fixed RPM was active")
+	}
+	cfg.CustomSpeedEnabled = false
+	app.configManager.Set(cfg)
+	if !app.toggleAutoControlFromTray() || app.toggleAutoControlFromTray() {
+		t.Fatal("tray should enable and then disable smart control")
+	}
+}

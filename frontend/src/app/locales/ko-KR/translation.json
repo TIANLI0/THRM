@@ -1252,7 +1252,7 @@
       "keepAtLeastOne": "최소 하나의 팬 곡선 프로필을 유지해야 합니다",
       "importEmpty": "가져온 데이터에 사용할 수 있는 곡선 프로필이 없습니다",
       "noneAvailable": "사용 가능한 팬 곡선 프로필이 없습니다",
-      "autoBlockedByCustomRpm": "사용자 지정 RPM 모드에서는 스마트 제어를 켤 수 없습니다"
+      "autoBlockedByCustomRpm": "팬 제어에서 사용자 지정 RPM을 끈 다음 스마트 제어를 켜세요."
     },
     "autostart": {
       "adminRequired": "작업 스케줄러 자동 시작을 설정하려면 관리자 권한이 필요합니다. 관리자 권한으로 THRM을 실행하세요"

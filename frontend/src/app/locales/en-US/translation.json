@@ -1252,7 +1252,7 @@
       "keepAtLeastOne": "At least one fan curve profile must be kept",
       "importEmpty": "No usable fan curve profiles found in imported data",
       "noneAvailable": "No fan curve profiles available",
-      "autoBlockedByCustomRpm": "Cannot enable Smart Control while Custom RPM mode is active"
+      "autoBlockedByCustomRpm": "Turn off Custom RPM in Fan Control, then enable Smart Control."
     },
     "autostart": {
       "adminRequired": "Administrator privileges are required to configure scheduled startup; please run THRM as Administrator"

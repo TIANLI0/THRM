@@ -1252,7 +1252,7 @@
       "keepAtLeastOne": "ファンカーブプロファイルは少なくとも 1 つ残す必要があります",
       "importEmpty": "インポートデータに利用可能なカーブプロファイルがありません",
       "noneAvailable": "利用可能なファンカーブプロファイルがありません",
-      "autoBlockedByCustomRpm": "カスタム回転数モード中はスマート制御を有効にできません"
+      "autoBlockedByCustomRpm": "ファン制御でカスタム回転数をオフにしてから、スマート制御を有効にしてください。"
     },
     "autostart": {
       "adminRequired": "タスクスケジューラの自動起動設定には管理者権限が必要です。管理者として THRM を実行してください"

@@ -1252,7 +1252,7 @@
       "keepAtLeastOne": "至少保留一个温控曲线方案",
       "importEmpty": "导入数据中没有可用的曲线方案",
       "noneAvailable": "暂无可用温控曲线方案",
-      "autoBlockedByCustomRpm": "自定义转速模式下无法开启智能变频"
+      "autoBlockedByCustomRpm": "请先在风扇控制中关闭自定义转速，再开启智能变频。"
     },
     "autostart": {
       "adminRequired": "设置任务计划自启动需要管理员权限，请以管理员身份运行 THRM"
