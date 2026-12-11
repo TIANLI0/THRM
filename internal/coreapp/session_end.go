@@ -57,7 +57,23 @@ func (a *CoreApp) cancelShutdownWork(restore func()) {
 	})
 }
 
+// supportsHostPowerOutputOff 判断主机进入关机/睡眠前，是否值得向设备下发"停转/关灯"。
+//
+// BS2/BS2PRO/BS3 系列固件在主机断电后仍保持最后收到的目标转速，必须在断电前
+// 主动下发 0 转速（并关灯），否则风扇会一直转。BS1 的固件不支持智能启停：
+// 停机指令对它无效，风扇照样转，但关灯命令却会生效——结果只是把设备留成
+// "灯灭了、风扇还在转"的半关状态。所以关机与挂起对 BS1 都不下发任何输出命令，
+// 由用户手动关闭设备。
+func supportsHostPowerOutputOff(isBS1 bool) bool {
+	return !isBS1
+}
+
 func (a *CoreApp) handleSystemShutdown() {
+	if !supportsHostPowerOutputOff(a.deviceManager.IsBS1()) {
+		a.logInfo("系统即将关机：BS1 不支持智能启停，跳过停转与关灯，请手动关闭设备")
+		return
+	}
+
 	a.startShutdownWork(shutdownOutputGrace, func(current func() bool) {
 		if !a.deviceManager.IsConnected() {
 			return

@@ -561,7 +561,7 @@ func (a *CoreApp) onSystemSuspend() {
 		}
 
 		// 断开前按配置关闭风扇与灯效，让设备在睡眠期间不转不亮；唤醒重连后由
-		// reapplyDeviceConfigLocked 自动恢复。
+		// reapplyDeviceConfigLocked 自动恢复。BS1 不支持智能启停，这里不发命令。
 		a.powerOffDeviceOutputsForSuspend()
 		if !a.isCurrentSuspendGeneration(generation) {
 			return
@@ -605,6 +605,10 @@ func (a *CoreApp) isCurrentSuspendGeneration(generation uint64) bool {
 // powerOffDeviceOutputsForSuspend 在系统挂起断开设备之前关闭风扇与灯效，让设备在睡眠
 // 期间不转不亮。仅在配置开启且当前仍连接时执行；唤醒重连后 reapplyDeviceConfigLocked 会
 // 按用户配置自动恢复（风扇走修复后的可靠起转路径）。尽力而为，任何失败都不阻塞挂起。
+//
+// BS1 不支持智能启停（见 supportsHostPowerOutputOff）：停机指令停不住风扇，
+// 单独关灯又只会留下半关状态，所以睡眠前保持设备原状、只走断开流程，
+// 由用户手动关闭设备。
 func (a *CoreApp) powerOffDeviceOutputsForSuspend() {
 	if !a.configManager.Get().SuspendTurnOff {
 		return
@@ -612,13 +616,14 @@ func (a *CoreApp) powerOffDeviceOutputsForSuspend() {
 	if !a.deviceManager.IsConnected() {
 		return
 	}
+	if !supportsHostPowerOutputOff(a.deviceManager.IsBS1()) {
+		a.logInfo("休眠：BS1 不支持智能启停，跳过停转与关灯，仅断开设备")
+		return
+	}
 	a.logInfo("休眠：按配置关闭风扇与灯效，唤醒后自动恢复")
 	a.safeRun("suspend-fan-off", func() { a.deviceManager.SetCustomFanSpeed(0) })
-	// 灯效与挡位灯仅 BS2/BS2PRO/BS3PRO 支持。
-	if !a.deviceManager.IsBS1() {
-		a.safeRun("suspend-rgb-off", func() { a.deviceManager.SetRGBOff() })
-		a.safeRun("suspend-gearlight-off", func() { a.deviceManager.SetGearLight(false) })
-	}
+	a.safeRun("suspend-rgb-off", func() { a.deviceManager.SetRGBOff() })
+	a.safeRun("suspend-gearlight-off", func() { a.deviceManager.SetGearLight(false) })
 }
 
 // onSystemResume 收到系统唤醒通知时调用，触发设备与监控的恢复。
