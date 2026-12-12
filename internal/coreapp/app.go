@@ -23,6 +23,11 @@ import (
 	"github.com/TIANLI0/THRM/internal/types"
 )
 
+type appNotifier interface {
+	Notify(title, message string)
+	TrayError(title, message string)
+}
+
 // CoreApp 核心应用结构
 type CoreApp struct {
 	ctx context.Context
@@ -35,7 +40,7 @@ type CoreApp struct {
 	configManager    *config.Manager
 	trayManager      *tray.Manager
 	hotkeyManager    *hotkeysvc.Manager
-	notifier         *notifier.Manager
+	notifier         appNotifier
 	autostartManager *autostart.Manager
 	pluginManager    *plugins.Manager
 	rtssPublisher    *rtss.Publisher

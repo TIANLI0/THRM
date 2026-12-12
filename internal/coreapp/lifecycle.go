@@ -23,7 +23,7 @@ func (a *CoreApp) toggleAutoControlFromTray() bool {
 	if err := a.SetAutoControl(target); err != nil {
 		a.logError("托盘切换智能变频失败: %v", err)
 		if a.notifier != nil {
-			a.notifier.Notify(appmeta.AppName, hotkeyErrorMessage(err))
+			a.notifier.TrayError(appmeta.AppName, hotkeyErrorMessage(err))
 		}
 	}
 	return a.configManager.Get().AutoControl
