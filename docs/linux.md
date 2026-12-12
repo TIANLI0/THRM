@@ -19,7 +19,7 @@
 
 | 层级 | 技术 | 用途 |
 |------|------|------|
-| 桌面框架 | Wails v2.12.0 | Go 后端 + WebView 前端 |
+| 桌面框架 | Wails v3 | Go 后端 + WebView 前端 |
 | 后端语言 | Go 1.26.2 | 设备通信、温度监控、IPC |
 | 前端 | Next.js 16 + React 19 + TypeScript | 用户界面 |
 | 样式 | Tailwind CSS 4 + shadcn/ui (Radix) | UI 组件 |
@@ -291,7 +291,7 @@ sudo apt install libhidapi-dev
 # 蓝牙 BLE (BlueZ)
 sudo apt install bluez
 
-# Wails v2 Linux 前端 (WebKit2GTK)
+# Wails v3 Linux 前端 (WebKitGTK)
 sudo apt install libgtk-4-dev libwebkitgtk-6.0-dev
 
 # Node.js / Bun（用于构建前端）
@@ -420,7 +420,7 @@ require (
     go.uber.org/zap v1.28.0
     gopkg.in/natefinch/lumberjack.v2 v2.2.1
     github.com/gen2brain/beeep v0.11.2
-    github.com/wailsapp/wails/v3 v3.0.0
+    github.com/wailsapp/wails/v3 v3.2.0-nightly.20261205
 )
 ```
 

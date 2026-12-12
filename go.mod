@@ -10,7 +10,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/sstallion/go-hid v0.15.0
-	github.com/wailsapp/wails/v3 v3.1.0
+	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261205
 	go.uber.org/zap v1.28.0
 	golang.design/x/hotkey v0.6.4
 	golang.org/x/sys v0.51.0

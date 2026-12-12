@@ -475,8 +475,8 @@ Windows 通过命名管道通信，Linux 与 macOS 使用 Unix Domain Socket。
 
 | 模块           | 技术                                      |
 | ------------ | --------------------------------------- |
-| 后端           | Go 1.26.5                               |
-| 桌面框架         | Wails v2                                |
+| 后端           | Go 1.27.5                               |
+| 桌面框架         | Wails v3                                |
 | 前端           | Next.js 16、React 19、TypeScript          |
 | UI           | Tailwind CSS 4、Radix UI、shadcn/ui       |
 | 动画与图表        | Framer Motion、Recharts                  |
@@ -524,15 +524,15 @@ THRM/
 
 ### 通用依赖
 
-* Go 1.26.5+
+* Go 1.27.5+
 * Bun
 * Git
 * Wails v3 CLI（wails3）
 
-安装 Wails：
+在仓库根目录运行以下命令，安装与 `go.mod` 一致的 Wails CLI。升级 Wails 时，`frontend/package.json` 中的 `@wailsio/runtime` 也要固定到同一版本。
 
 ```bash
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
+go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 ```
 
 ### Windows 额外依赖
