@@ -468,13 +468,13 @@
     },
     "manualGear": {
       "title": "手动挡位",
-      "bs1SliderHint": "4 控制点滑块",
-      "defaultSliderHint": "12 控制点滑块",
+      "applyFailed": "应用手动挡位失败，请检查设备连接和可用挡位。",
+      "defaultSliderHint": "{{points}} 控制点滑块",
       "pointTooltip": "{{gear}} {{level}} · {{rpm}} RPM",
       "pointIndex": "{{index}}档",
       "customize": "自定义转速",
       "editTitle": "自定义挡位转速",
-      "editHint": "12 个挡位从低到高需依次递增，上限 {{max}} RPM",
+      "editHint": "{{points}} 个挡位从低到高需依次递增，上限 {{max}} RPM",
       "restoreDefault": "恢复默认",
       "rpmSaved": "挡位转速已保存",
       "rpmSaveFailed": "保存挡位转速失败: {{error}}"

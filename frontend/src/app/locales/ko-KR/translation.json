@@ -468,13 +468,13 @@
     },
     "manualGear": {
       "title": "수동 단계",
-      "bs1SliderHint": "4개 제어점 슬라이더",
-      "defaultSliderHint": "12개 제어점 슬라이더",
+      "applyFailed": "수동 단계 변경에 실패했습니다. 연결과 지원 단계를 확인하세요.",
+      "defaultSliderHint": "{{points}}개 제어점 슬라이더",
       "pointTooltip": "{{gear}} {{level}} · {{rpm}} RPM",
       "pointIndex": "{{index}}단계",
       "customize": "사용자 지정 속도",
       "editTitle": "단계별 회전 속도 사용자 지정",
-      "editHint": "12개 단계는 낮은 단계에서 높은 단계로 갈수록 증가해야 하며, 최대 {{max}} RPM입니다",
+      "editHint": "{{points}}개 단계는 낮은 단계에서 높은 단계로 갈수록 증가해야 하며, 최대 {{max}} RPM입니다",
       "restoreDefault": "기본값 복원",
       "rpmSaved": "단계별 회전 속도가 저장되었습니다",
       "rpmSaveFailed": "단계별 회전 속도 저장 실패: {{error}}"

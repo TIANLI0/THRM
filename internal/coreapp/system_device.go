@@ -1182,6 +1182,7 @@ func (a *CoreApp) replayDeviceConfigLocked(reason string, includeLightStrip bool
 			replayErrors = append(replayErrors, fmt.Errorf("重新应用自定义转速失败"))
 		}
 	} else {
+		cfg.ManualGear = supportedManualGear(cfg.ManualGear, a.deviceManager.ManualGearLimit())
 		level := a.getRememberedManualLevel(cfg.ManualGear, cfg.ManualLevel)
 		rpm := cfg.ResolveGearRPM(cfg.ManualGear, level)
 		a.logInfo("重新应用手动挡位: %s %s (%d RPM)", cfg.ManualGear, level, rpm)

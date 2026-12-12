@@ -468,13 +468,13 @@
     },
     "manualGear": {
       "title": "Manual gear",
-      "bs1SliderHint": "4 control points",
-      "defaultSliderHint": "12 control points",
+      "applyFailed": "Could not switch gears. Check the connection and supported gears.",
+      "defaultSliderHint": "{{points}} control points",
       "pointTooltip": "{{gear}} {{level}} · {{rpm}} RPM",
       "pointIndex": "Level {{index}}",
       "customize": "Custom RPM",
       "editTitle": "Customize gear RPM",
-      "editHint": "The 12 gears must increase from low to high, max {{max}} RPM",
+      "editHint": "The {{points}} gears must increase from low to high, max {{max}} RPM",
       "restoreDefault": "Restore defaults",
       "rpmSaved": "Gear RPM saved",
       "rpmSaveFailed": "Failed to save gear RPM: {{error}}"

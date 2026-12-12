@@ -112,6 +112,7 @@ func (a *CoreApp) handleShutdownCancelled() {
 			}
 			autoRPM = curve[0].RPM
 		}
+		cfg.ManualGear = supportedManualGear(cfg.ManualGear, a.deviceManager.ManualGearLimit())
 		level := a.getRememberedManualLevel(cfg.ManualGear, cfg.ManualLevel)
 		if err := restoreSessionOutputs(a.deviceManager, cfg, autoRPM, level); err != nil {
 			a.logError("取消关机后恢复配置失败: %v", err)

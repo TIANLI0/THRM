@@ -406,8 +406,13 @@ func (a *CoreApp) toggleManualGearByHotkey() (string, error) {
 		}
 	}
 
-	nextGear, nextLevel := a.getNextManualGearWithMemory(cfg.ManualGear, cfg.ManualLevel)
+	nextGear, nextLevel := a.getNextManualGearWithMemory(cfg.ManualGear, cfg.ManualLevel, a.deviceManager.GetCurrentFanData(), a.deviceManager.ManualGearLimit())
 	if ok := a.SetManualGear(nextGear, nextLevel); !ok {
+		if cfg.AutoControl {
+			if err := a.SetAutoControl(true); err != nil {
+				a.logError("切挡失败后恢复智能变频失败: %v", err)
+			}
+		}
 		return "", &hotkeyMessageError{msg: coremsg.T(coremsg.HotkeyApplyGearFailed)}
 	}
 
@@ -420,22 +425,18 @@ func (a *CoreApp) toggleManualGearByHotkey() (string, error) {
 	return coremsg.Tf(coremsg.HotkeyManualGear, gearName, levelName), nil
 }
 
-func (a *CoreApp) getNextManualGearWithMemory(currentGear, currentLevel string) (string, string) {
-	sequence := []string{"静音", "标准", "强劲", "超频"}
-	nextIndex := 0
-
-	for i, gear := range sequence {
-		if gear == currentGear {
-			nextIndex = (i + 1) % len(sequence)
-			break
-		}
-	}
-
+func (a *CoreApp) getNextManualGearWithMemory(currentGear, currentLevel string, data *types.FanData, limit int) (string, string) {
+	// Keep sub-level memory tied to the saved gear, even after a hardware button press.
 	a.rememberManualGearLevel(currentGear, currentLevel)
-	fallbackLevel := normalizeManualLevel(currentLevel)
-	level := a.getRememberedManualLevel(sequence[nextIndex], fallbackLevel)
-
-	return sequence[nextIndex], level
+	if data != nil && data.CurrentMode&1 == 0 && data.SelectedGear > 0 && data.SelectedGear <= limit {
+		currentGear = types.ManualGearOrder[data.SelectedGear-1]
+	}
+	next := 0
+	if idx, ok := types.GearIndex(currentGear); ok && idx < limit {
+		next = (idx + 1) % limit
+	}
+	gear := types.ManualGearOrder[next]
+	return gear, a.getRememberedManualLevel(gear, currentLevel)
 }
 
 func normalizeManualLevel(level string) string {

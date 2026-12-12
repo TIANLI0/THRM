@@ -205,3 +205,18 @@ func TestHIDLightStripCommandsByModel(t *testing.T) {
 		})
 	}
 }
+
+func TestManualGearLimit(t *testing.T) {
+	for _, tc := range []struct {
+		pid        uint16
+		tier, want int
+	}{
+		{ProductIDBS3, 0, 3}, {ProductIDBS3, 3, 3}, {ProductIDBS3, 1, 2},
+		{ProductIDBS3PRO, 0, 4}, {ProductIDBS3PRO, 2, 3}, {ProductIDBS2PRO, 3, 4},
+	} {
+		m := &Manager{productID: tc.pid, controllerTier: tc.tier, hasControllerTier: tc.tier != 0}
+		if got := m.ManualGearLimit(); got != tc.want {
+			t.Errorf("%+v: got %d", tc, got)
+		}
+	}
+}

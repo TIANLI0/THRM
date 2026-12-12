@@ -30,7 +30,10 @@ func (a *CoreApp) handleIPCSetManualGear(req ipc.Request) ipc.Response {
 }
 
 func (a *CoreApp) handleIPCGetAvailableGears(_ ipc.Request) ipc.Response {
-	gears := types.GearCommands
+	gears := make(map[string][]types.GearCommand)
+	for _, name := range types.ManualGearOrder[:a.deviceManager.ManualGearLimit()] {
+		gears[name] = types.GearCommands[name]
+	}
 	return a.dataResponse(gears)
 }
 

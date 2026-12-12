@@ -78,6 +78,29 @@ func (m *Manager) controllerTierLocked() (int, bool) {
 	return m.controllerTier, m.hasControllerTier
 }
 
+// ManualGearLimit is shared by the hotkey, UI and command validation.
+// The standard BS3 can acknowledge a fourth slot write without switching
+// to that gear, even if the capability query did not return a lower limit.
+func (m *Manager) ManualGearLimit() int {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+	return m.manualGearLimitLocked()
+}
+
+func (m *Manager) manualGearLimitLocked() int {
+	if m.deviceType == types.DeviceTypeBLE {
+		return gearRPMSlotCount
+	}
+	limit := gearRPMSlotCount
+	if m.productID == ProductIDBS3 {
+		limit = 3
+	}
+	if tier, known := m.controllerTierLocked(); known {
+		limit = min(limit, MaxGearForGearRPMCommand(tier))
+	}
+	return limit
+}
+
 // All four supported HID models expose detailed firmware readback. Optional
 // peripherals such as the RGB strip have their own capability checks.
 func supportsDetailedFirmwareProtocol(productID uint16) bool {
@@ -182,7 +205,9 @@ func (m *Manager) QueryDeviceSettings() (types.DeviceSettings, error) {
 	if settings.ControllerCapabilityTier != nil {
 		tier := *settings.ControllerCapabilityTier
 		m.noteControllerTier(tier)
-		maxGear := MaxGearForGearRPMCommand(tier)
+	}
+	if settings.ControllerCapabilityTier != nil || productID == ProductIDBS3 {
+		maxGear := m.ManualGearLimit()
 		settings.MaxSelectableGear = &maxGear
 	}
 

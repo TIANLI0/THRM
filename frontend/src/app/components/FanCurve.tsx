@@ -20,7 +20,7 @@ import {
   X,
   AudioLines,
 } from 'lucide-react';
-import type { TimelineEvent } from '../store/app-store';
+import { useAppStore, type TimelineEvent } from '../store/app-store';
 import { Input } from '@/components/ui/input';
 import { apiService } from '../services/api';
 import { useLocale } from '../lib/i18n';
@@ -868,9 +868,18 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
     return ((config as any).manualGearRpm ?? null) as ManualGearRpmMap | null;
   }, [config]);
 
-  const manualGearPresets = isBs1
+  const deviceLimit = useAppStore((s) => s.deviceSettings?.maxSelectableGear);
+  const reportedGear = useAppStore((s) =>
+    s.fanData && (s.fanData.currentMode & 1) === 0 ? s.fanData.selectedGear : 0);
+  const limit = Math.min(deviceModel === 'BS3' ? 3 : 4, deviceLimit || 4);
+  const manualGearPresets = useMemo(() => isBs1
     ? BS1_MANUAL_GEAR_PRESETS
-    : getEffectiveManualGearPresets(customGearRpm);
+    : getEffectiveManualGearPresets(customGearRpm).slice(0, limit), [customGearRpm, isBs1, limit]);
+  const activeGear = manualGearPresets[reportedGear - 1]?.gear
+    ?? manualGearPresets.find((item) => item.gear === config.manualGear)?.gear
+    ?? '标准';
+  const activeLevel = (activeGear === config.manualGear
+    ? config.manualLevel : config.manualGearLevels?.[activeGear]) || '中';
 
   const manualPoints = useMemo(() => {
     return manualGearPresets.flatMap((preset, gearIndex) => preset.levels.map((item, levelIndex) => ({
@@ -890,9 +899,9 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
 
   const selectedManualPointIndex = useMemo(() => {
     // BS1 每个挡位只有一个点，配置里残留的"低/高"子级别不能让选中状态整个丢掉。
-    const selected = manualPoints.findIndex((p) => p.gear === (config.manualGear || '标准') && (isBs1 || p.level === (config.manualLevel || '中')));
-    return selected >= 0 ? selected : 4;
-  }, [config.manualGear, config.manualLevel, isBs1, manualPoints]);
+    const selected = manualPoints.findIndex((p) => p.gear === activeGear && (isBs1 || p.level === activeLevel));
+    return selected;
+  }, [activeGear, activeLevel, isBs1, manualPoints]);
 
   const rememberedManualGearLevels = useMemo(() => {
     return ((config as any).manualGearLevels ?? {}) as Record<string, string>;
@@ -900,7 +909,10 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
 
   const applyManualGearPreset = useCallback(async (gear: string, level: string) => {
     try {
-      await apiService.setManualGear(gear, level);
+      if (!await apiService.setManualGear(gear, level)) {
+        toast.error(t('fanCurve.manualGear.applyFailed'));
+        return;
+      }
       onConfigChange(types.AppConfig.createFrom({
         ...config,
         manualGear: gear,
@@ -910,8 +922,10 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
           [gear]: level,
         },
       }));
-    } catch { /* noop */ }
-  }, [config, onConfigChange, rememberedManualGearLevels]);
+    } catch (err) {
+      toast.error(t('fanCurve.manualGear.applyFailed'), { description: getErrorMessage(err) });
+    }
+  }, [config, onConfigChange, rememberedManualGearLevels, t]);
 
   const handleManualPointSelect = useCallback(async (index: number) => {
     const selected = manualPoints[index];
@@ -965,7 +979,10 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
       await apiService.updateConfig(next);
       onConfigChange(next);
       // 重新下发当前挡位以应用新转速
-      await apiService.setManualGear(config.manualGear || '标准', config.manualLevel || '中');
+      if (!await apiService.setManualGear(activeGear, activeLevel)) {
+        toast.error(t('fanCurve.manualGear.applyFailed'));
+        return;
+      }
       setGearEditOpen(false);
       toast.success(t('fanCurve.manualGear.rpmSaved'));
     } catch (err) {
@@ -973,7 +990,7 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
     } finally {
       setGearRpmSaving(false);
     }
-  }, [config, draftGearRpm, onConfigChange, t]);
+  }, [activeGear, activeLevel, config, draftGearRpm, onConfigChange, t]);
 
   /* ── Custom dot renderer ── */
 
@@ -1066,7 +1083,7 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">{t('fanCurve.manualGear.title')}</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">{isBs1 ? t('fanCurve.manualGear.bs1SliderHint') : t('fanCurve.manualGear.defaultSliderHint')}</span>
+                    <span className="text-xs text-muted-foreground">{t('fanCurve.manualGear.defaultSliderHint', { points: manualPoints.length })}</span>
                     {!isBs1 && (
                       <Button variant="secondary" size="sm" onClick={openGearEditor} icon={<Pencil className="h-3.5 w-3.5" />}>
                         {t('fanCurve.manualGear.customize')}
@@ -1075,13 +1092,13 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className={clsx('grid gap-3', manualGearPresets.length === 3 ? 'grid-cols-3' : 'grid-cols-2', manualGearPresets.length === 4 && 'md:grid-cols-4')}>
                   {manualGearPresets.map((preset) => {
-                    const isActiveGear = (config.manualGear || '标准') === preset.gear;
+                    const isActiveGear = activeGear === preset.gear;
                     const rememberedLevel = isActiveGear
-                      ? (config.manualLevel || '中')
+                      ? activeLevel
                       : rememberedManualGearLevels[preset.gear];
-                    const activeLevel = preset.levels.find((l) => l.level === rememberedLevel) ?? preset.levels[0];
+                    const displayedLevel = preset.levels.find((l) => l.level === rememberedLevel) ?? preset.levels[0];
                     return (
                       <button
                         key={preset.gear}
@@ -1099,7 +1116,7 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
                           </span>
                         )}
                         <div className={clsx('text-lg font-bold', isActiveGear ? preset.colorClass : 'text-foreground')}>{getManualGearLabel(preset.gear)}</div>
-                        {!isBs1 && <div className={clsx('mt-1 text-base font-semibold', isActiveGear ? preset.colorClass : 'text-muted-foreground')}>{activeLevel.rpm}RPM</div>}
+                        {!isBs1 && <div className={clsx('mt-1 text-base font-semibold', isActiveGear ? preset.colorClass : 'text-muted-foreground')}>{displayedLevel.rpm}RPM</div>}
                       </button>
                     );
                   })}
@@ -1162,10 +1179,10 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
           <DialogContent className="max-w-lg">
             <DialogHeader>
               <DialogTitle>{t('fanCurve.manualGear.editTitle')}</DialogTitle>
-              <DialogDescription>{t('fanCurve.manualGear.editHint', { max: MANUAL_GEAR_RPM_MAX })}</DialogDescription>
+              <DialogDescription>{t('fanCurve.manualGear.editHint', { points: manualPoints.length, max: MANUAL_GEAR_RPM_MAX })}</DialogDescription>
             </DialogHeader>
             <div className="space-y-3">
-              {MANUAL_GEAR_PRESETS.map((preset) => (
+              {manualGearPresets.map((preset) => (
                 <div key={preset.gear} className="rounded-xl border border-border/70 bg-background/40 p-3">
                   <div className={clsx('mb-2 text-sm font-semibold', preset.colorClass)}>{getManualGearLabel(preset.gear)}</div>
                   <div className="grid grid-cols-3 gap-2">

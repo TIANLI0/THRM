@@ -468,13 +468,13 @@
     },
     "manualGear": {
       "title": "マニュアル",
-      "bs1SliderHint": "4 段制御",
-      "defaultSliderHint": "12 段制御",
+      "applyFailed": "手動段階の切り替えに失敗しました。接続と対応段階を確認してください。",
+      "defaultSliderHint": "{{points}} 段制御",
       "pointTooltip": "{{gear}} {{level}} · {{rpm}} RPM",
       "pointIndex": "{{index}}ギア",
       "customize": "回転数をカスタマイズ",
       "editTitle": "ギア回転数のカスタマイズ",
-      "editHint": "12 段階は低い順に増加させる必要があります。上限 {{max}} RPM",
+      "editHint": "{{points}} 段階は低い順に増加させる必要があります。上限 {{max}} RPM",
       "restoreDefault": "初期値に戻す",
       "rpmSaved": "ギア回転数を保存しました",
       "rpmSaveFailed": "ギア回転数の保存に失敗: {{error}}"

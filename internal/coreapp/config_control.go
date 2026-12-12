@@ -267,6 +267,15 @@ func (a *CoreApp) setAutoControl(enabled, applyGear bool) error {
 	return err
 }
 
+// A saved gear may belong to another cooler. Clamp only the command being
+// replayed, preserving the user's profile for when that device returns.
+func supportedManualGear(gear string, limit int) string {
+	if idx, ok := types.GearIndex(gear); ok && idx >= limit {
+		return types.ManualGearOrder[limit-1]
+	}
+	return gear
+}
+
 // applyCurrentGearSetting 应用当前挡位设置
 func (a *CoreApp) applyCurrentGearSetting() {
 	fanData := a.deviceManager.GetCurrentFanData()
@@ -276,9 +285,10 @@ func (a *CoreApp) applyCurrentGearSetting() {
 
 	cfg := a.configManager.Get()
 	setGear := fanData.SetGear
-	if setGear == "" {
+	if _, valid := types.GearIndex(setGear); !valid {
 		setGear = cfg.ManualGear
 	}
+	setGear = supportedManualGear(setGear, a.deviceManager.ManualGearLimit())
 	level := a.getRememberedManualLevel(setGear, cfg.ManualLevel)
 	rpm := cfg.ResolveGearRPM(setGear, level)
 
@@ -359,6 +369,7 @@ func (a *CoreApp) applyCustomSpeedChange(enabled bool, rpm int) error {
 			// Disabling is also a persistent user intent while disconnected or
 			// suspended; it must not be replayed as custom speed on reconnect.
 		} else {
+			cfg.ManualGear = supportedManualGear(cfg.ManualGear, a.deviceManager.ManualGearLimit())
 			level := a.getRememberedManualLevel(cfg.ManualGear, cfg.ManualLevel)
 			if err := applyCustomSpeedMode(a.deviceManager, cfg, enabled, rpm, level); err != nil {
 				return err

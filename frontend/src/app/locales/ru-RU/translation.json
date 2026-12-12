@@ -468,13 +468,13 @@
     },
     "manualGear": {
       "title": "Ручная ступень",
-      "bs1SliderHint": "4 ступени",
-      "defaultSliderHint": "12 ступеней",
+      "applyFailed": "Не удалось переключить ступень. Проверьте подключение и доступные ступени.",
+      "defaultSliderHint": "{{points}} ступеней",
       "pointTooltip": "{{gear}} · {{level}} · {{rpm}} RPM",
       "pointIndex": "Уровень {{index}}",
       "customize": "Настроить RPM",
       "editTitle": "Настройка оборотов ступеней",
-      "editHint": "12 ступеней должны возрастать по порядку, максимум {{max}} RPM",
+      "editHint": "{{points}} ступеней должны возрастать по порядку, максимум {{max}} RPM",
       "restoreDefault": "По умолчанию",
       "rpmSaved": "Обороты ступеней сохранены",
       "rpmSaveFailed": "Не удалось сохранить обороты: {{error}}"
