@@ -11,6 +11,16 @@ import (
 
 const hidLinkAliveWindow = 3 * time.Second
 
+// Only declare a previously reporting HID connection lost after several
+// full liveness windows with no valid responses. Startup has its own timeout.
+const hidSilenceTimeout = 4 * hidLinkAliveWindow
+
+func (h *hidLinkHealth) silent(generation uint64, now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return generation == h.generation && !h.lastStatus.IsZero() && now.Sub(h.lastRX) >= hidSilenceTimeout
+}
+
 // Keep a small bounded flight recorder even when GUI debug capture is
 // off. Periodic EF reports update liveness without evicting control commands.
 // This lock is never held while acquiring Manager.mutex.

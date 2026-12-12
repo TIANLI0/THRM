@@ -917,19 +917,24 @@ func (m *Manager) monitorDeviceData(device *hid.Device, stop <-chan struct{}, do
 		// Read 受上面的非阻塞设置控制，不会把协程永久困在失效的原生句柄中。
 		// 空闲时短暂休眠，避免无数据轮询占用 CPU，且能快速响应停止/重连请求。
 		n, err := device.Read(buffer)
+		// Nonblocking HID may keep returning empty reads forever after power
+		// loss. Drain any queued response before deciding the device is gone.
+		if (err == nil && n == 0) || err == hid.ErrTimeout {
+			if m.linkHealth.silent(generation, time.Now()) {
+				m.logWarn("HID 设备已连续 %s 无有效应答，清除转速并重新连接", hidSilenceTimeout)
+				return
+			}
+			consecutiveErrors = 0
+			if !m.waitPollInterval(stop) {
+				return
+			}
+			continue
+		}
 		if err != nil {
 			if isInterruptedHIDRead(err) {
 				// A signal interrupted poll/read; the HID connection is still valid.
 				continue
 			}
-			if err == hid.ErrTimeout {
-				consecutiveErrors = 0
-				if !m.waitPollInterval(stop) {
-					return
-				}
-				continue
-			}
-
 			consecutiveErrors++
 			if consecutiveErrors == 1 || consecutiveErrors%5 == 0 {
 				m.logError("读取设备数据失败 (%d/%d): %v", consecutiveErrors, maxConsecutiveReadErrors, err)
@@ -952,13 +957,6 @@ func (m *Manager) monitorDeviceData(device *hid.Device, stop <-chan struct{}, do
 		}
 
 		consecutiveErrors = 0
-		if n == 0 {
-			if !m.waitPollInterval(stop) {
-				return
-			}
-			continue
-		}
-
 		raw := buffer[:n]
 		if m.connectionGen.Load() != generation {
 			return

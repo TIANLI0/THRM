@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TIANLI0/THRM/internal/appmeta"
 	"github.com/TIANLI0/THRM/internal/coremsg"
 	"github.com/TIANLI0/THRM/internal/ipc"
 	"github.com/TIANLI0/THRM/internal/temperature"
@@ -156,6 +157,11 @@ func (a *CoreApp) resetDeviceModeTracking() {
 	a.deviceModeMu.Unlock()
 }
 
+func (a *CoreApp) unexpectedDisconnect(wasConnected bool) bool {
+	return wasConnected && !a.autoReconnectSuppressed.Load() && !a.systemSuspended.Load() &&
+		!a.shutdownInProgress.Load() && !a.stopping.Load()
+}
+
 // onDeviceDisconnect 设备断开回调
 func (a *CoreApp) onDeviceDisconnect() {
 	if a.rtssPublisher != nil {
@@ -178,6 +184,20 @@ func (a *CoreApp) onDeviceDisconnect() {
 
 	if a.ipcServer != nil {
 		a.ipcServer.BroadcastEvent(ipc.EventDeviceDisconnected, nil)
+	}
+	if a.unexpectedDisconnect(wasConnected) {
+		message := coremsg.T(coremsg.NotifyDeviceLost)
+		if a.ipcServer != nil {
+			a.ipcServer.BroadcastEvent(ipc.EventDeviceError, message)
+		}
+		// A flapping link should not flood the system notification center.
+		if a.notifier != nil {
+			now := time.Now().Unix()
+			last := a.lastDisconnectNotice.Load()
+			if now-last >= 60 && a.lastDisconnectNotice.CompareAndSwap(last, now) {
+				a.safeGo("notify-device-lost", func() { a.notifier.Notify(appmeta.AppName, message) })
+			}
+		}
 	}
 
 	if a.autoReconnectSuppressed.Load() {

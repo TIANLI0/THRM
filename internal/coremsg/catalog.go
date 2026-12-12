@@ -56,6 +56,7 @@ const (
 	CurveDefaultName Key = "curve.defaultName"
 
 	NotifyDefaultTitle Key = "notify.defaultTitle"
+	NotifyDeviceLost   Key = "notify.deviceLost"
 
 	// NotifyDeviceUnresponsive 用于 BS1 走 USB 时"设备还在系统里但不再通信"的提醒。
 	// 这种状态软件重连永远修不好，只有拔插 USB 线或重启系统能恢复。
@@ -133,6 +134,7 @@ var catalog = map[string]map[Key]string{
 		CurveDefaultName: "默认",
 
 		NotifyDefaultTitle: "功能变动",
+		NotifyDeviceLost:   "散热器意外断开，转速数据已失效。请检查电源和连接，THRM 将尝试重连。",
 
 		NotifyDeviceUnresponsiveTitle: "BS1 USB 通道无响应",
 		NotifyDeviceUnresponsiveBody:  "设备仍在系统中，但已不再通信。请拔下 USB-C 线重新插入，或重启电脑。软件重连无法恢复。",
@@ -202,6 +204,7 @@ var catalog = map[string]map[Key]string{
 		CurveDefaultName: "Default",
 
 		NotifyDefaultTitle: "Feature updated",
+		NotifyDeviceLost:   "Cooler disconnected. RPM is unavailable. Check power and connection while THRM reconnects.",
 
 		NotifyDeviceUnresponsiveTitle: "BS1 USB link unresponsive",
 		NotifyDeviceUnresponsiveBody:  "The device is still present but no longer responding. Unplug and reinsert the USB-C cable, or restart the computer. Reconnecting in software cannot recover it.",
@@ -271,6 +274,7 @@ var catalog = map[string]map[Key]string{
 		CurveDefaultName: "デフォルト",
 
 		NotifyDefaultTitle: "機能が更新されました",
+		NotifyDeviceLost:   "クーラーとの接続が切れ、回転数を取得できません。再接続を試みています。電源と接続を確認してください。",
 
 		NotifyDeviceUnresponsiveTitle: "BS1 USB 接続が応答しません",
 		NotifyDeviceUnresponsiveBody:  "デバイスは認識されていますが通信できません。USB-C ケーブルを抜き差しするか、PC を再起動してください。ソフト側の再接続では復旧しません。",
@@ -340,6 +344,7 @@ var catalog = map[string]map[Key]string{
 		CurveDefaultName: "기본",
 
 		NotifyDefaultTitle: "기능이 변경되었습니다",
+		NotifyDeviceLost:   "쿨러 연결이 끊겨 회전수를 확인할 수 없습니다. 다시 연결하는 동안 전원과 연결 상태를 확인하세요.",
 
 		NotifyDeviceUnresponsiveTitle: "BS1 USB 연결 응답 없음",
 		NotifyDeviceUnresponsiveBody:  "장치는 시스템에 인식되어 있지만 더 이상 통신하지 않습니다. USB-C 케이블을 뽑았다가 다시 꽂거나 PC를 재시작하세요. 소프트웨어 재연결로는 복구되지 않습니다.",
@@ -409,6 +414,7 @@ var catalog = map[string]map[Key]string{
 		CurveDefaultName: "По умолчанию",
 
 		NotifyDefaultTitle: "Режим изменён",
+		NotifyDeviceLost:   "Связь с кулером потеряна. Данные об оборотах недоступны. Проверьте питание и подключение. THRM пытается восстановить связь.",
 
 		NotifyDeviceUnresponsiveTitle: "USB-канал BS1 не отвечает",
 		NotifyDeviceUnresponsiveBody:  "Устройство видно в системе, но не отвечает на команды. Переподключите кабель USB-C или перезагрузите ПК. Программное переподключение не поможет.",

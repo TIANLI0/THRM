@@ -111,3 +111,30 @@ func TestPendingWindowsWriteCannotReuseNativeHandle(t *testing.T) {
 		t.Fatalf("poisoned handle wasn't quarantined: %v", got)
 	}
 }
+
+func TestHIDSilenceRequiresPreviouslyReportingDevice(t *testing.T) {
+	var h hidLinkHealth
+	now := time.Now()
+	h.reset(7)
+	status := deviceproto.BuildFrame(deviceproto.CmdStatusNotify, 0x2c, 0, 0, 0x60, 9, 0x60, 9)
+	deadline := now.Add(hidSilenceTimeout)
+	if h.silent(7, deadline) {
+		t.Fatal("startup is handled by readiness checks")
+	}
+	h.record(7, false, status, now)
+	h.record(7, true, status, deadline)
+	bad := append([]byte(nil), status...)
+	bad[len(bad)-1]++
+	h.record(7, false, bad, deadline)
+	if h.silent(7, deadline.Add(-time.Millisecond)) || !h.silent(7, deadline) || h.silent(6, deadline) {
+		t.Fatal("incorrect silence deadline or generation")
+	}
+	h.record(7, false, deviceproto.BuildFrame(deviceproto.CmdQueryWorkMode, 5), deadline)
+	if h.silent(7, deadline) {
+		t.Fatal("a valid response keeps the device alive")
+	}
+	h.reset(8)
+	if h.silent(8, deadline.Add(time.Hour)) {
+		t.Fatal("old handle contaminated new connection")
+	}
+}

@@ -107,6 +107,7 @@ type CoreApp struct {
 	hidArrivalNotifyStop func()
 	// hidArrivalNotifyActive 表示 HID 接口到达通知已注册成功，健康检查据此放慢重连兜底。
 	hidArrivalNotifyActive atomic.Bool
+	lastDisconnectNotice   atomic.Int64 // Unix seconds, for throttling system notifications
 	// healthReconnectStreak 是健康检查连续发现设备未连接并触发重连的次数，
 	// lastHealthReconnectUnixNano 是最近一次由健康检查触发重连的时刻。
 	healthReconnectStreak       atomic.Int32
