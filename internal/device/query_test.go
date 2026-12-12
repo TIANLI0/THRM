@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/TIANLI0/THRM/internal/deviceproto"
 	"github.com/TIANLI0/THRM/internal/types"
@@ -218,5 +219,21 @@ func TestManualGearLimit(t *testing.T) {
 		if got := m.ManualGearLimit(); got != tc.want {
 			t.Errorf("%+v: got %d", tc, got)
 		}
+	}
+}
+
+func TestConfirmedManualGearImmediatelyReplacesOldStatus(t *testing.T) {
+	m := NewManager(testLogger{})
+	m.currentFanData.Store(&types.FanData{SelectedGear: 3})
+	waiter := m.responses.register(deviceproto.CmdStatusNotify)
+	m.responses.deliver(deviceproto.Frame{
+		Command: deviceproto.CmdStatusNotify, ChecksumOK: true,
+		Payload: []byte{0x48, 2, 0, 0x14, 5, 0x14, 5},
+	})
+	if _, err := m.waitForSelectedGearLocked(waiter, 1, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if data := m.GetCurrentFanData(); data.SelectedGear != 1 || data.SetGear != "静音" || data.TargetRPM != 1300 {
+		t.Fatalf("next key press would use stale status: %+v", data)
 	}
 }

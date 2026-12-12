@@ -1,8 +1,9 @@
 package coreapp
 
 import (
-	"github.com/TIANLI0/THRM/internal/types"
 	"testing"
+
+	"github.com/TIANLI0/THRM/internal/types"
 )
 
 func TestManualGearCycle(t *testing.T) {
