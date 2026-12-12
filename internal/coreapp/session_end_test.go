@@ -72,6 +72,15 @@ func (d *sessionDevice) SetGearLight(on bool) bool {
 func (d *sessionDevice) SetRGBOn() bool  { d.rgb = true; return true }
 func (d *sessionDevice) SetRGBOff() bool { d.rgb = false; return true }
 
+func TestSupportsHostPowerOutputOff(t *testing.T) {
+	if supportsHostPowerOutputOff(true) {
+		t.Fatal("BS1 不支持智能启停，关机/睡眠不应下发停转/关灯命令")
+	}
+	if !supportsHostPowerOutputOff(false) {
+		t.Fatal("BS2/BS2PRO/BS3 关机/睡眠前仍需主动下发 0 转速")
+	}
+}
+
 func TestShutdownCancelRestoresAllModesAndOutputSwitches(t *testing.T) {
 	for _, mode := range []string{"automatic", "custom", "manual"} {
 		for _, bs1 := range []bool{false, true} {

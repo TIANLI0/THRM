@@ -199,8 +199,9 @@ func (a *CoreApp) Start() error {
 		a.logInfo("已注册飞智 HID 设备接口到达通知")
 	}
 
-	// 注册关机/注销通知。设备不会因为主机停止发命令而停转（实测），
-	// 所以必须在系统断电前主动下发一次 0 转速。
+	// 注册关机/注销通知。BS2/BS3 系列不会因为主机停止发命令而停转（实测），
+	// 所以必须在系统断电前主动下发一次 0 转速；BS1 不支持智能启停，
+	// 关机时不做任何设备操作（见 handleSystemShutdown）。
 	startSessionEndWatcher(a.handleSystemShutdown, a.handleShutdownCancelled)
 	a.logInfo("已注册系统关机通知")
 
