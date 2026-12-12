@@ -981,6 +981,7 @@
       "reconnectTitle": "Keep config after reconnect",
       "reconnectDescription": "Continue using the app configuration after reconnecting",
       "reconnectTip": "Recommended to prevent fallback to the device default mode after disconnects",
+      "suspendTurnOffBs1": "Turn BS1 off manually. THRM leaves its fan and lights unchanged on sleep or shutdown.",
       "suspendTurnOffTitle": "Turn off on sleep",
       "suspendTurnOffDescription": "Stop the fan and lights when the system sleeps, then restore on wake",
       "suspendTurnOffTip": "For PCs that keep Bluetooth on during sleep: saves power and noise while asleep, restores the previous state on wake",

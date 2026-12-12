@@ -1442,6 +1442,10 @@ func (a *CoreApp) holdFanQuietAfterAutomaticWake(generation uint64, reason strin
 		return false
 	}
 	defer a.safeRun("automatic-wake-quiet-disconnect", a.deviceManager.DisconnectSilently)
+	// Reconnect may find a BS1 over USB after the previous HID device is gone.
+	if !supportsHostPowerOutputOff(a.deviceManager.IsBS1()) {
+		return true
+	}
 
 	stillWanted := func() bool { return a.automaticWakeQuietHoldWanted(generation) }
 	if _, err := a.waitForDeviceReadyWhile(stillWanted); err != nil {

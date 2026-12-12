@@ -981,6 +981,7 @@
       "reconnectTitle": "設定を維持",
       "reconnectDescription": "再接続後もアプリ設定を引き続き使用します",
       "reconnectTip": "切断後にデバイス既定モードへ戻るのを防ぐため、有効化を推奨します",
+      "suspendTurnOffBs1": "スリープ時やシャットダウン時、BS1 のファンと照明はそのままです。手動で電源を切ってください。",
       "suspendTurnOffTitle": "スリープ時にオフ",
       "suspendTurnOffDescription": "システムのスリープ時にファンとライトを停止し、復帰時に自動で元に戻します",
       "suspendTurnOffTip": "スリープ中もBluetoothを維持するPC向け：スリープ中は停止して省電力・静音にし、復帰時に元の状態へ戻します",

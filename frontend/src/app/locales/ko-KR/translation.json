@@ -981,6 +981,7 @@
       "reconnectTitle": "재연결 시 설정 유지",
       "reconnectDescription": "다시 연결된 후에도 앱 설정을 계속 사용합니다",
       "reconnectTip": "연결이 끊긴 후 장치 기본 모드로 돌아가는 것을 막으려면 켜는 것을 권장합니다",
+      "suspendTurnOffBs1": "절전 모드나 시스템 종료 시 BS1의 팬과 조명은 그대로 유지됩니다. 직접 전원을 꺼 주세요.",
       "suspendTurnOffTitle": "절전 시 출력 끄기",
       "suspendTurnOffDescription": "시스템이 절전 모드에 들어가면 팬과 조명을 끄고, 깨어나면 자동으로 복원합니다",
       "suspendTurnOffTip": "절전 중에도 블루투스가 유지되는 PC에 적합합니다. 절전 중에는 팬과 조명을 꺼 전력과 소음을 줄이고, 깨어나면 이전 상태로 복원합니다",

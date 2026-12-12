@@ -487,6 +487,7 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
 
   // 当前设备的 THRM 定制固件版本（0=原厂）。休眠关闭输出需要 THRM v1+ 固件。
   const thrmFwVersion = (deviceSettings as any)?.thrmFirmwareVersion ?? 0;
+  const canTurnOffOnSuspend = !isBs1 && thrmFwVersion >= 1;
 
   const handleSuspendTurnOffChange = useCallback(async (enabled: boolean) => {
     try {
@@ -2239,17 +2240,17 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
           </SettingRow>
 
           <SettingRow
-            icon={<Moon className={clsx('h-4 w-4', (config as any).suspendTurnOff ? 'text-indigo-400' : '')} />}
+            icon={<Moon className={clsx('h-4 w-4', canTurnOffOnSuspend && config.suspendTurnOff ? 'text-indigo-400' : '')} />}
             title={t('controlPanel.system.suspendTurnOffTitle')}
-            description={thrmFwVersion < 1
+            description={isBs1 ? t('controlPanel.system.suspendTurnOffBs1') : thrmFwVersion < 1
               ? t('controlPanel.system.suspendTurnOffNeedThrm')
               : t('controlPanel.system.suspendTurnOffDescription')}
-            tip={t('controlPanel.system.suspendTurnOffTip')}
+            tip={isBs1 ? undefined : t('controlPanel.system.suspendTurnOffTip')}
           >
             <ToggleSwitch
-              enabled={thrmFwVersion >= 1 && ((config as any).suspendTurnOff ?? false)}
+              enabled={canTurnOffOnSuspend && config.suspendTurnOff}
               onChange={handleSuspendTurnOffChange}
-              disabled={thrmFwVersion < 1}
+              disabled={!canTurnOffOnSuspend}
               size="sm"
               color="green"
             />

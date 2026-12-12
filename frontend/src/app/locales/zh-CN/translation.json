@@ -981,6 +981,7 @@
       "reconnectTitle": "断连保持配置",
       "reconnectDescription": "重连后继续使用 APP 配置",
       "reconnectTip": "推荐开启，防止断连后进入设备默认模式",
+      "suspendTurnOffBs1": "BS1 在电脑休眠或关机时不会自动停止风扇或关闭灯光，请手动关闭设备。",
       "suspendTurnOffTitle": "休眠时关闭输出",
       "suspendTurnOffDescription": "系统睡眠时关闭风扇与灯效，唤醒后自动恢复",
       "suspendTurnOffTip": "适合睡眠不断蓝牙的电脑：睡眠期间停转关灯省电降噪，唤醒后恢复原状态",
