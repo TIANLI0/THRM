@@ -1,6 +1,10 @@
 package coreapp
 
-import "github.com/TIANLI0/THRM/internal/types"
+import (
+	"slices"
+
+	"github.com/TIANLI0/THRM/internal/types"
+)
 
 func cloneIntSlice(input []int) []int {
 	if len(input) == 0 {
@@ -41,7 +45,9 @@ func syncSmartControlOffsetsForActiveProfile(cfg *types.AppConfig) bool {
 
 	changed := false
 	if _, ok := cfg.SmartControl.LearnedOffsetsByProfile[activeID]; !ok {
-		if cfg.SmartControl.LearnedOffsets != nil {
+		// 仅首次迁移没有分方案数据的旧配置。新建、导入或首次切换到
+		// 另一条曲线时，当前全局副本属于上一个方案。
+		if len(cfg.SmartControl.LearnedOffsetsByProfile) == 0 && cfg.SmartControl.LearnedOffsets != nil {
 			cfg.SmartControl.LearnedOffsetsByProfile[activeID] = cloneIntSlice(cfg.SmartControl.LearnedOffsets)
 			changed = true
 		} else {
@@ -69,6 +75,29 @@ func syncSmartControlOffsetsForActiveProfile(cfg *types.AppConfig) bool {
 		}
 	}
 	return changed
+}
+
+// 修改曲线后只保留温度、转速都未改动的点。插入或删除曲线点时不能
+// 按旧下标搬运偏移，用户刚修改过的点也应从设定值重新开始。
+func remapCurveOffsets(cfg *types.AppConfig, id string, before, after []types.FanCurvePoint) {
+	if slices.Equal(before, after) {
+		return
+	}
+	offsets := cfg.SmartControl.LearnedOffsetsByProfile[id]
+	if len(offsets) == 0 {
+		return
+	}
+	byPoint := make(map[types.FanCurvePoint]int, len(before))
+	for i, point := range before {
+		if i < len(offsets) {
+			byPoint[point] = offsets[i]
+		}
+	}
+	next := make([]int, len(after))
+	for i, point := range after {
+		next[i] = byPoint[point]
+	}
+	cfg.SmartControl.LearnedOffsetsByProfile[id] = next
 }
 
 func storeSmartControlOffsetsForActiveProfile(cfg *types.AppConfig) bool {

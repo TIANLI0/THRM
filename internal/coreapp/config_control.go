@@ -89,6 +89,9 @@ func (a *CoreApp) UpdateConfig(cfg types.AppConfig) error {
 	if idx := curveprofiles.FindIndex(cfg.FanCurveProfiles, cfg.ActiveFanCurveProfileID); idx >= 0 {
 		cfg.FanCurveProfiles[idx].Curve = curveprofiles.CloneCurve(cfg.FanCurve)
 	}
+	if oldCfg.ActiveFanCurveProfileID == cfg.ActiveFanCurveProfileID {
+		remapCurveOffsets(&cfg, cfg.ActiveFanCurveProfileID, oldCfg.FanCurve, cfg.FanCurve)
+	}
 	syncSmartControlOffsetsForActiveProfile(&cfg)
 	cfg.SmartControl, _ = smartcontrol.NormalizeConfig(cfg.SmartControl, cfg.FanCurve, cfg.DebugMode)
 	storeSmartControlOffsetsForActiveProfile(&cfg)
@@ -191,6 +194,7 @@ func (a *CoreApp) SetFanCurve(curve []types.FanCurvePoint) error {
 
 	cfg := a.configManager.Get()
 	curveprofiles.NormalizeConfig(&cfg)
+	remapCurveOffsets(&cfg, cfg.ActiveFanCurveProfileID, cfg.FanCurve, curve)
 	cfg.FanCurve = curveprofiles.CloneCurve(curve)
 	idx := curveprofiles.FindIndex(cfg.FanCurveProfiles, cfg.ActiveFanCurveProfileID)
 	if idx >= 0 {

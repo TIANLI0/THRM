@@ -36,7 +36,7 @@ THRM 是一款面向飞智 BS 系列笔记本压风式散热器的第三方桌�
 
 它由独立运行的后台核心服务负责设备通信、温度监控与风扇控制，即使关闭主窗口，也可以继续在系统托盘中保持控温。
 
-相比只提供固定挡位的基础控制方式，THRM 提供了可编辑风扇曲线、自适应学习、功耗预测前馈、分时方案、噪音校准、RGB 灯效、温度历史与诊断导出等增强能力。
+THRM 支持固定挡位、可编辑风扇曲线、自适应学习、功耗辅助控温、分时方案、噪音校准、RGB 灯效、温度历史与诊断导出。
 
 ## 设备兼容性
 
@@ -66,11 +66,13 @@ BS2、BS2 Pro、BS3 和 BS3 Pro 在完成系统蓝牙配对后，会以 HID 设�
 
 ### SmartControl 智能控温
 
-* 根据长期运行结果自动修正曲线
-* 均衡、散热优先和静音优先三种学习倾向
-* 过滤孤立温度尖峰，减少不必要的转速波动
-* 可配置目标温度、滞回、升降速限制和响应强度
-* 支持一键清除学习结果并恢复基础曲线
+在「风扇曲线」打开「智能变频」，保留默认开启的「自适应学习」即可。日常使用无需跑压力测试、测噪音或定期重置。手动挡位下学习会暂停。
+
+* 持续升温时加快响应，负载回落后逐渐减速，让机身余热有时间散去。明显高温会直接参与调速，仍遵守方案的转速范围和升降速限制。
+* 外置风扇到速后至少等待 12 秒，再连续观察至少 24 秒。温度还在漂移、负载突变或转速反馈失效时，暂不写入学习结果。
+* 能读到 CPU、GPU 功耗和内置风扇转速时，会用它们排除负载变化。缺少功耗时仍可根据温度和外置风扇实测转速学习。
+* 默认使用「均衡」和 68°C。目标温度用于指导稳态微调，实际温度取决于负载和散热能力。接近目标时逐步撤回学到的降速，达到目标后至少按基础曲线计算转速需求。
+* 「学习偏好与记录」可切换均衡、散热优先或静音优先，查看和重置当前方案的偏移。各方案分别保存学习结果，手动改过的曲线点从新设定值开始学习。
 
 ### 噪音校准
 
@@ -419,8 +421,8 @@ BS2, BS2 Pro, BS3 and BS3 Pro must first be paired through the operating system'
 * Automatic temperature-based fan control
 * Editable fan curves and multiple profiles
 * Fixed RPM and manual gear control
-* Adaptive curve learning
-* CPU/GPU power-based predictive boost
+* Automatic per-profile learning from sustained temperatures and measured cooler speed
+* Power-aware response to rising temperatures and gradual slowdown as the laptop cools
 * Temperature, power and fan history
 * Optional GPU monitoring disable switch
 * Noise calibration and resonance avoidance

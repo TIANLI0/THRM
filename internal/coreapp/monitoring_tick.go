@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"runtime/debug"
-	"slices"
 	"time"
 
 	"github.com/TIANLI0/THRM/internal/bridge"
@@ -55,11 +54,7 @@ type temperatureMonitorState struct {
 	cachedCfg         types.AppConfig
 	cachedCfgRevision uint64
 
-	// 每个曲线点对应一个稳态采样桶。
-	steadyObserver *smartcontrol.StableObserver
-	// 观测器里的分桶样本与效率历史只对学到它们的那条曲线有意义。
-	observerProfileID string
-	observerCurve     []types.FanCurvePoint
+	learning *learningSession
 
 	prevHasClients       bool
 	prevHasActiveClients bool
@@ -110,12 +105,6 @@ func (a *CoreApp) newTemperatureMonitorState() *temperatureMonitorState {
 	// 不再每个周期深拷贝整份配置（曲线方案、各方案学习偏移、散热收益报告……）。
 	s.cachedCfg, s.cachedCfgRevision = s.cfg, s.cfgRevision
 
-	// 每个曲线点对应一个稳态采样桶。
-	s.steadyObserver = smartcontrol.NewStableObserver(len(s.cfg.FanCurve))
-	// 观测器里的分桶样本与效率历史只对学到它们的那条曲线有意义。
-	s.observerProfileID = s.cfg.ActiveFanCurveProfileID
-	s.observerCurve = slices.Clone(s.cfg.FanCurve)
-
 	s.prevHasClients = s.hasClients
 	s.prevHasActiveClients = s.hasActiveClients
 	return s
@@ -140,8 +129,11 @@ func (a *CoreApp) temperatureMonitorTick(s *temperatureMonitorState, now time.Ti
 	a.monitorUpdateSmartLight(s, temp, controlReady)
 	a.monitorApplySafeFallback(s, controlReady)
 	if s.cfg.AutoControl && temp.ControlTemp > 0 && controlReady {
-		a.monitorAutoControl(s, temp, deviceGeneration)
+		a.monitorAutoControl(s, temp, deviceGeneration, now)
+	} else if s.learning != nil {
+		s.resetThermalHistory()
 	}
+	a.monitorFlushLearnedOffsets(s)
 
 	if !s.cfg.AutoControl || !controlReady {
 		s.lastTargetRPM = -1
@@ -157,7 +149,7 @@ func (a *CoreApp) monitorCheckDeviceGeneration(s *temperatureMonitorState) uint6
 		// temperature sample re-enters realtime mode and writes a target.
 		s.lastDeviceGeneration = deviceGeneration
 		s.lastTargetRPM = -1
-		s.steadyObserver.Reset()
+		s.resetThermalHistory()
 		a.logInfo("检测到设备重连（连接代次=%d），重置智能控温输出状态", deviceGeneration)
 	}
 	return deviceGeneration
@@ -165,6 +157,7 @@ func (a *CoreApp) monitorCheckDeviceGeneration(s *temperatureMonitorState) uint6
 
 // monitorRefreshConfig 取本周期使用的配置快照，并应用按时间切换曲线方案的日程。
 func (a *CoreApp) monitorRefreshConfig(s *temperatureMonitorState, now time.Time) {
+	previous, revision := s.cfg, s.cfgRevision
 	if a.configManager.Revision() != s.cachedCfgRevision {
 		s.cachedCfg, s.cachedCfgRevision = a.configManager.GetWithRevision()
 	}
@@ -174,6 +167,9 @@ func (a *CoreApp) monitorRefreshConfig(s *temperatureMonitorState, now time.Time
 		// 刚切换了曲线方案：重取快照，本周期就按新曲线控温，后面也不会拿旧快照回写。
 		s.cachedCfg, s.cachedCfgRevision = a.configManager.GetWithRevision()
 		s.cfg, s.cfgRevision = s.cachedCfg, s.cachedCfgRevision
+	}
+	if s.learning != nil && revision != s.cfgRevision && !sameLearningContext(&previous, &s.cfg) {
+		s.resetThermalHistory()
 	}
 }
 
@@ -355,40 +351,19 @@ func (a *CoreApp) monitorApplySafeFallback(s *temperatureMonitorState, controlRe
 
 // monitorAutoControl 是一个周期的智能控温：滤波、计算目标转速、下发、稳态学习与调试日志。
 // 调用方已确认 cfg.AutoControl、temp.ControlTemp > 0 且设备可控。
-func (a *CoreApp) monitorAutoControl(s *temperatureMonitorState, temp types.TemperatureData, deviceGeneration uint64) {
-	// 采样窗口变化时重置 EMA，避免阶跃。
-	newSampleCount := max(s.cfg.TempSampleCount, 1)
-	if newSampleCount != s.sampleCount {
-		s.sampleCount = newSampleCount
-		s.tempEMAReady = false
-	}
-
-	// 切换方案或编辑曲线后点数通常不变，只比较点数会让新曲线沿用旧曲线的样本与效率历史。
-	if s.steadyObserver == nil || s.cfg.ActiveFanCurveProfileID != s.observerProfileID || !slices.Equal(s.cfg.FanCurve, s.observerCurve) {
-		s.steadyObserver = smartcontrol.NewStableObserver(len(s.cfg.FanCurve))
-		s.observerProfileID = s.cfg.ActiveFanCurveProfileID
-		s.observerCurve = slices.Clone(s.cfg.FanCurve)
-	}
-
-	activeCurve := s.cfg.FanCurve
-	tickCfg := s.smartCfg
-
-	avgTemp, controlTemp, spikeSuppressed := monitorFilterControlTemp(s, temp, tickCfg)
-
+func (a *CoreApp) monitorAutoControl(s *temperatureMonitorState, temp types.TemperatureData, deviceGeneration uint64, now time.Time) {
+	avgTemp, controlTemp, spikeSuppressed := s.controlTemperature(now, temp)
 	prevTargetRPM := s.lastTargetRPM
-	baseRPM, targetRPM := monitorComputeTargetRPM(controlTemp, activeCurve, tickCfg, prevTargetRPM)
+	baseRPM, targetRPM := monitorComputeTargetRPM(controlTemp, s.cfg.FanCurve, s.smartCfg, prevTargetRPM)
 
 	fanData := a.deviceManager.GetCurrentFanData()
-	observedRPM := targetRPM
-	if fanData != nil && fanData.CurrentRPM > 0 {
-		observedRPM = int(fanData.CurrentRPM)
-	}
-	if shouldSendTargetRPM(targetRPM, prevTargetRPM, tickCfg.MinRPMChange, fanData) {
+	if shouldSendTargetRPM(targetRPM, prevTargetRPM, s.smartCfg.MinRPMChange, fanData) {
 		a.monitorSendTargetRPM(s, targetRPM, deviceGeneration)
 	}
 
-	a.monitorLearnSteadyOffset(s, controlTemp, observedRPM, spikeSuppressed)
-	a.monitorFlushLearnedOffsets(s)
+	if s.smartCfg.Learning {
+		a.monitorLearnSteadyOffset(s, now, temp, fanData, prevTargetRPM, spikeSuppressed)
+	}
 
 	// 目标转速变化时立即记录；不变时按 controlDebugLogInterval 记一行，仍能看出温度走势。
 	if baseRPM > 0 && (targetRPM != s.lastLoggedTargetRPM || time.Since(s.lastControlLog) >= controlDebugLogInterval) {
@@ -396,6 +371,21 @@ func (a *CoreApp) monitorAutoControl(s *temperatureMonitorState, temp types.Temp
 		s.lastControlLog = time.Now()
 		a.logDebug("智能控温: 最高=%d°C 基准=%s 当前=%d°C 平均=%d°C 控制温度=%d°C 基础=%dRPM 目标=%dRPM", temp.MaxTemp, temp.ControlSource, temp.ControlTemp, avgTemp, controlTemp, baseRPM, targetRPM)
 	}
+}
+
+func (s *temperatureMonitorState) controlTemperature(now time.Time, temp types.TemperatureData) (avg, control int, spike bool) {
+	// 采样窗口变化时重置 EMA，避免阶跃。
+	if n := max(s.cfg.TempSampleCount, 1); n != s.sampleCount {
+		s.sampleCount = n
+		s.tempEMAReady = false
+	}
+	if !s.smartCfg.Learning {
+		return monitorFilterControlTemp(s, temp, s.smartCfg)
+	}
+	s.prepareLearning(now, temp)
+	avg, control, spike = monitorFilterControlTemp(s, temp, s.smartCfg)
+	control = s.learning.response.Filter(now, control, temp, s.smartCfg)
+	return avg, control, spike
 }
 
 // monitorFilterControlTemp 对本次控制温度做瞬时尖峰过滤与 EMA 平滑，并维护三段滑动历史。
@@ -482,50 +472,6 @@ func (a *CoreApp) monitorSendTargetRPM(s *temperatureMonitorState, targetRPM int
 	} else if ready {
 		s.lastTargetRPM = -1
 		a.logError("智能控温转速下发失败，将在下个周期重试: %d RPM", targetRPM)
-	}
-}
-
-// monitorLearnSteadyOffset 在开启学习时用稳态观测更新学习偏移并合并进内存配置；未开启时重置观测器。
-func (a *CoreApp) monitorLearnSteadyOffset(s *temperatureMonitorState, controlTemp, observedRPM int, spikeSuppressed bool) {
-	switch {
-	case s.smartCfg.Learning:
-		if !spikeSuppressed {
-			steady := s.steadyObserver.Observe(controlTemp, observedRPM, s.cfg.FanCurve, s.smartCfg)
-			if steady.Ready && steady.BucketIdx >= 0 {
-				newOffsets, changed := smartcontrol.LearnSteadyOffset(
-					steady.BucketIdx,
-					steady.MeanTemp,
-					steady.MeanRPM,
-					steady.LocalEff,
-					steady.HaveEff,
-					s.cfg.FanCurve,
-					s.smartCfg.LearnedOffsets,
-					s.smartCfg,
-				)
-				if changed {
-					s.smartCfg.LearnedOffsets = newOffsets
-					s.cfg.SmartControl = s.smartCfg
-					// 只合并学习偏移。期间若切换了方案或改了曲线，这批偏移是按旧曲线学的，丢弃。
-					learnedProfileID := s.cfg.ActiveFanCurveProfileID
-					learnedCurve := s.cfg.FanCurve
-					_, merged := a.configManager.Mutate(func(cur *types.AppConfig) bool {
-						if cur.ActiveFanCurveProfileID != learnedProfileID || !slices.Equal(cur.FanCurve, learnedCurve) {
-							return false
-						}
-						cur.SmartControl.LearnedOffsets = cloneIntSlice(newOffsets)
-						storeSmartControlOffsetsForActiveProfile(cur)
-						return true
-					})
-					if merged {
-						a.learnedOffsetsUnsaved.Store(true)
-						s.learningUnbroadcast = true
-					}
-				}
-			}
-		}
-
-	default:
-		s.steadyObserver.Reset()
 	}
 }
 

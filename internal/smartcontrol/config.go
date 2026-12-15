@@ -70,7 +70,7 @@ func NormalizeConfig(cfg types.SmartControlConfig, curve []types.FanCurvePoint, 
 		cfg.LearnedOffsets = next
 		changed = true
 	}
-	if sanitized, updated := constrainOffsetsToCurveBounds(cfg.LearnedOffsets, curve, cfg.MaxLearnOffset); updated {
+	if sanitized, updated := constrainOffsetsToCurveBounds(cfg.LearnedOffsets, curve, effectiveOffsetCap(cfg)); updated {
 		cfg.LearnedOffsets = sanitized
 		changed = true
 	}

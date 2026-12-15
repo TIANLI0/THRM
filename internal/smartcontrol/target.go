@@ -19,11 +19,23 @@ func CalculateTargetRPM(currentTemp int, curve []types.FanCurvePoint, cfg types.
 	}
 	effectiveCurve := buildEffectiveCurve(curve, offsets, effectiveOffsetCap(cfg))
 	rpm := temperature.CalculateTargetRPM(currentTemp, effectiveCurve)
+	if cfg.Learning {
+		// 旧的静音偏移在接近目标时逐步退出，到达目标时至少按基础曲线
+		// 散热。对插值后的转速处理，目标温度不必刚好落在曲线点上。
+		base := temperature.CalculateTargetRPM(currentTemp, curve)
+		if rpm < base {
+			band := comfortBandWidth(cfg)
+			headroom := clampInt(targetTempCeiling(cfg)-currentTemp, 0, band)
+			rpm = base - (base-rpm)*headroom/band
+			// 含停转点的斜坡可能在两个曲线点之间穿过低转速区。
+			rpm = max(rpm, min(base, learningMinRPM))
+		}
+	}
 	if rpm <= 0 {
 		return 0
 	}
 
-	leftMin, rightMax := GetCurveRPMBounds(effectiveCurve)
+	leftMin, rightMax := GetCurveRPMBounds(curve)
 	return clampInt(rpm, leftMin, rightMax)
 }
 

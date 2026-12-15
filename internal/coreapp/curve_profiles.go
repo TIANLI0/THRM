@@ -132,6 +132,7 @@ func (a *CoreApp) SaveFanCurveProfile(params ipc.SaveFanCurveProfileParams) (typ
 		})
 		idx = len(cfg.FanCurveProfiles) - 1
 	} else {
+		remapCurveOffsets(&cfg, profileID, cfg.FanCurveProfiles[idx].Curve, curve)
 		cfg.FanCurveProfiles[idx].Name = profileName
 		cfg.FanCurveProfiles[idx].Curve = curve
 	}

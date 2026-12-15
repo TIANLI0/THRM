@@ -261,7 +261,6 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
   }, [isWindowsPlatform]);
 
   const activeCurveProfileId = ((config as any).activeFanCurveProfileId || '') as string;
-  // 自适应学习 2.0 不查用户曲线，曲线方案切换在它开启期间是空操作。
   const isBs1 = deviceModel === 'BS1';
   // 只有 Pro 型号带 RGB 灯带；BS1、BS2、BS3 不显示灯光效果区块。
   // 挡位灯 BS2/BS3 也有，只对 BS1 隐藏。未连接时 deviceModel 为空，按有灯带处理。
@@ -424,7 +423,9 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
     try {
       await apiService.setAutoControl(enabled);
       onConfigChange(types.AppConfig.createFrom({ ...config, autoControl: enabled }));
-    } catch { /* noop */ } finally { setLoading('autoControl', false); }
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    } finally { setLoading('autoControl', false); }
   }, [config, onConfigChange]);
 
   const handleCustomSpeedApply = useCallback(async (enabled: boolean, rpm: number) => {
@@ -1076,7 +1077,9 @@ function ControlPanel({ config, onConfigChange, isConnected, legionFnQSupported,
       });
       await apiService.updateConfig(newCfg);
       onConfigChange(newCfg);
-    } catch { /* noop */ } finally {
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    } finally {
       setLoading('learning', false);
     }
   }, [config, onConfigChange]);

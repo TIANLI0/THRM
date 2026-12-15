@@ -2,6 +2,7 @@ package smartcontrol
 
 import (
 	"testing"
+	"time"
 
 	"github.com/TIANLI0/THRM/internal/types"
 )
@@ -115,12 +116,18 @@ func TestStableObserverUsesConfiguredWindowAndDelay(t *testing.T) {
 		MaxLearnOffset: 300,
 	}
 
+	// 间隔 9 秒，延迟两次和四点窗口均超过各自的最短热稳定时间。
+	observe := func(i int) SteadyResult {
+		return observer.Observe(ThermalSample{
+			At: time.Unix(int64(i*9), 0), Temp: 60, RPM: 1800, TargetRPM: 1800,
+		}, curve, cfg)
+	}
 	for i := range 5 {
-		if steady := observer.Observe(60, 1800, curve, cfg); steady.Ready {
+		if steady := observe(i); steady.Ready {
 			t.Fatalf("sample %d unexpectedly reached steady state", i)
 		}
 	}
-	if steady := observer.Observe(60, 1800, curve, cfg); !steady.Ready {
+	if steady := observe(5); !steady.Ready {
 		t.Fatalf("expected steady state after configured delay+window")
 	}
 }
@@ -286,14 +293,14 @@ func TestLearnSteadyOffsetPreservesDistantOffsets(t *testing.T) {
 func TestRecordEquilibriumPrunesStaleHistory(t *testing.T) {
 	o := NewStableObserver(1)
 	// 旧工况（轻负载）：1000RPM/60°C 与 2000RPM/50°C，效率 0.01。
-	o.recordEquilibrium(0, 1000, 60)
-	o.recordEquilibrium(0, 2000, 50)
+	o.recordEquilibrium(0, ThermalSample{RPM: 1000, Temp: 60, CPUPower: 40})
+	o.recordEquilibrium(0, ThermalSample{RPM: 2000, Temp: 50, CPUPower: 40})
 	if eff, ok := o.localEfficiency(0); !ok || eff < 0.009 || eff > 0.011 {
 		t.Fatalf("baseline efficiency = %v ok=%v, want ~0.01", eff, ok)
 	}
 	// 负载骤增：1500RPM 下温度反而高达 80°C，与两条旧记录均矛盾
 	// （低转速旧点更冷属方向矛盾；高转速旧点隐含效率超物理上限属幅度矛盾）。
-	o.recordEquilibrium(0, 1500, 80)
+	o.recordEquilibrium(0, ThermalSample{RPM: 1500, Temp: 80, CPUPower: 40})
 	if len(o.history[0]) != 1 {
 		t.Fatalf("stale history should be pruned after load change, got %v", o.history[0])
 	}

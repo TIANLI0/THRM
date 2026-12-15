@@ -16,6 +16,7 @@ import {
   Download,
   Sparkles,
   Gauge,
+  ChevronDown,
   Pencil,
   X,
   AudioLines,
@@ -202,7 +203,7 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
       learningBias: normalizeLearningBias((existing as any).learningBias),
       filterTransientSpike: existing.filterTransientSpike ?? true,
       targetTemp: normalizeTargetTemp(existing.targetTemp ?? 68),
-      hysteresis: Math.max(1, existing.hysteresis ?? 2),
+      hysteresis: Math.max(0, existing.hysteresis ?? 2),
       learnWindow: existing.learnWindow ?? 8, learnDelay: existing.learnDelay ?? 3,
       overheatWeight: existing.overheatWeight ?? 8, rpmDeltaWeight: existing.rpmDeltaWeight ?? 5,
       noiseWeight: existing.noiseWeight ?? 4,
@@ -381,16 +382,23 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
 
   const chartData = useMemo(() => {
     const offsets = smartControl.learnedOffsets || [];
+    const band = smartControl.hysteresis + 3;
+    let previous = curveRpmBounds.min;
     return localCurve.map((point, index) => {
-      const offset = constrainOffsetByLearningBias(offsets[index] ?? 0, currentLearningBias);
+      const saved = config.fanCurve?.[index];
+      const unchanged = point.temperature === saved?.temperature && point.rpm === saved?.rpm;
+      const offset = unchanged ? constrainOffsetByLearningBias(offsets[index] ?? 0, currentLearningBias) : 0;
+      // 与核心一致，先保证曲线单调，再在接近目标温度时逐渐撤掉负偏移。
+      previous = Math.max(previous, Math.min(curveRpmBounds.max, point.rpm + offset));
+      const headroom = Math.max(0, Math.min(band, smartControl.targetTemp - point.temperature));
       return {
         temperature: point.temperature,
         rpm: point.rpm,
-        coupledRpm: Math.max(curveRpmBounds.min, Math.min(curveRpmBounds.max, point.rpm + offset)),
+        coupledRpm: previous >= point.rpm ? previous : point.rpm - Math.floor((point.rpm - previous) * headroom / band),
         index,
       };
     });
-  }, [curveRpmBounds.max, curveRpmBounds.min, currentLearningBias, localCurve, smartControl.learnedOffsets]);
+  }, [config.fanCurve, curveRpmBounds.max, curveRpmBounds.min, currentLearningBias, localCurve, smartControl.learnedOffsets, smartControl.hysteresis, smartControl.targetTemp]);
 
   const hasLearnedOffsets = learnedOffsetSummary.length > 0;
   const showCoupledCurve = config.autoControl && !!smartControl.learning && hasLearnedOffsets;
@@ -697,7 +705,12 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
   /* ── Auto control / smart control handlers ── */
 
   const handleAutoControlChange = useCallback(async (enabled: boolean) => {
-    try { await apiService.setAutoControl(enabled); onConfigChange(types.AppConfig.createFrom({ ...config, autoControl: enabled })); } catch { /* noop */ }
+    try {
+      await apiService.setAutoControl(enabled);
+      onConfigChange(types.AppConfig.createFrom({ ...config, autoControl: enabled }));
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    }
   }, [config, onConfigChange]);
 
   const updateSmartControlConfig = useCallback(async (patch: Partial<types.SmartControlConfig> & { learningBias?: string }) => {
@@ -1273,7 +1286,12 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="text-sm font-medium text-foreground">{t('fanCurve.learning.title')}</div>
-                  {!smartControl.learning && <Badge variant="info">{t('fanCurve.learning.paused')}</Badge>}
+                  <Badge variant={smartControl.learning && config.autoControl && isConnected ? 'success' : 'info'}>
+                    {!smartControl.learning ? t('fanCurve.learning.paused')
+                      : !config.autoControl ? t('fanCurve.learning.waitingForAuto')
+                      : !isConnected ? t('fanCurve.learning.waitingForDevice')
+                      : t('fanCurve.learning.automatic')}
+                  </Badge>
                 </div>
                 <div className="text-xs leading-relaxed text-muted-foreground">{t('fanCurve.learning.description')}</div>
               </div>
@@ -1288,7 +1306,12 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
             />
           </div>
 
-          <div className="mt-3 flex flex-col gap-3 rounded-xl border border-border/70 bg-background/45 p-3">
+          <details className="group mt-3 rounded-xl border border-border/70 bg-background/45 p-3 open:space-y-3">
+            <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium group-open:border-b group-open:border-border/70 group-open:pb-3 [&::-webkit-details-marker]:hidden">
+              <span>{t('fanCurve.learning.preferences')}</span>
+              <span className="ml-auto text-muted-foreground tabular-nums">{currentLearningBiasOption.label} · {smartControl.targetTemp}°C</span>
+              <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+            </summary>
             <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
               <div className="min-w-0">
                 <div className="text-xs font-medium text-muted-foreground">{t('fanCurve.learning.biasTitle')}</div>
@@ -1385,7 +1408,7 @@ const FanCurve = memo(function FanCurve({ config, onConfigChange, isConnected, d
                 {t('fanCurve.learning.noiseTestButton')}
               </Button>
             </div>
-          </div>
+          </details>
         </section>
 
         <NoiseTest

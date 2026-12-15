@@ -25,8 +25,15 @@ func GetCurveRPMBounds(curve []types.FanCurvePoint) (int, int) {
 	return minRPM, maxRPM
 }
 
+const learningMinRPM = 1000
+
 func clampOffsetForPoint(offset, baseRPM, leftMinRPM, rightMaxRPM, maxLearnOffset int) int {
-	minOffset := leftMinRPM - baseRPM
+	// 用户设的停转区必须保留。学习也不能自行进入曲线编辑器会提示的
+	// 低于 1000 RPM 区间；用户已设得更低的点仍尊重原速。
+	if baseRPM == 0 {
+		return 0
+	}
+	minOffset := max(leftMinRPM, min(baseRPM, learningMinRPM)) - baseRPM
 	maxOffset := rightMaxRPM - baseRPM
 	minOffset = max(minOffset, -maxLearnOffset)
 	maxOffset = min(maxOffset, maxLearnOffset)
