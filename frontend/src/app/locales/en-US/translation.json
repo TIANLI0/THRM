@@ -915,7 +915,12 @@
       "powerOnStartTitle": "Start on power",
       "powerOnStartDescription": "Automatically run when the device receives power",
       "smartStartStopTitle": "Smart start/stop",
-      "smartStartStopDescription": "Choose when cooling stops after the system shuts down"
+      "smartStartStopDescription": "Choose when cooling stops after the system shuts down",
+      "devicePowerTitle": "Power",
+      "devicePowerDescription": "Off: 0 RPM, lights off. On: gear 1, default lights. Bluetooth stays connected",
+      "devicePowerOn": "On",
+      "devicePowerOff": "Off",
+      "devicePowerUnknown": "Detecting"
     },
     "legionFnQ": {
       "sectionTitle": "Legion Fn+Q integration",

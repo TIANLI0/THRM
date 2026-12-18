@@ -125,7 +125,9 @@ func (a *CoreApp) temperatureMonitorTick(s *temperatureMonitorState, now time.Ti
 
 	a.monitorNormalizeSmartConfig(s)
 
-	controlReady := a.isDeviceControlReady()
+	// BS1 未识别为开机（未知/软关机）时，智能控温、智能灯效与安全兜底
+	// 整周期不写设备；状态帧识别为开机后下一周期自动恢复。
+	controlReady := a.isDeviceControlReady() && a.deviceManager.AutomaticControlAllowed()
 	a.monitorUpdateSmartLight(s, temp, controlReady)
 	a.monitorApplySafeFallback(s, controlReady)
 	if s.cfg.AutoControl && temp.ControlTemp > 0 && controlReady {

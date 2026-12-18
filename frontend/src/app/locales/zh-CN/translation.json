@@ -915,7 +915,12 @@
       "powerOnStartTitle": "通电自启动",
       "powerOnStartDescription": "设备通电后自动运行",
       "smartStartStopTitle": "智能启停",
-      "smartStartStopDescription": "系统关闭后何时停止散热"
+      "smartStartStopDescription": "系统关闭后何时停止散热",
+      "devicePowerTitle": "开关机",
+      "devicePowerDescription": "关机零转无灯效，开机一档默认灯效，蓝牙保持连接",
+      "devicePowerOn": "开机",
+      "devicePowerOff": "关机",
+      "devicePowerUnknown": "识别中"
     },
     "legionFnQ": {
       "sectionTitle": "拯救者 Fn+Q 联动",

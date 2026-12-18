@@ -19,6 +19,7 @@ import {
   Info,
   PanelLeftOpen,
   PanelLeftClose,
+  Power,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Browser, System, Window } from '@wailsio/runtime';
@@ -470,6 +471,7 @@ function SidebarNavButton({
   expanded,
   onClick,
   role,
+  disabled = false,
 }: {
   icon: LucideIcon;
   label: string;
@@ -477,6 +479,7 @@ function SidebarNavButton({
   expanded: boolean;
   onClick: () => void;
   role?: 'tab';
+  disabled?: boolean;
 }) {
   // 布局在收起/展开两态下完全一致：图标固定居中于最左 64px 槽位、始终不移动；
   // 文字标签为 flex-1 + truncate，宽度随侧边栏宽度过渡从 0 平滑展开/收起并自动裁剪。
@@ -487,9 +490,12 @@ function SidebarNavButton({
       role={role}
       aria-label={label}
       aria-selected={isActive}
+      aria-disabled={disabled || undefined}
+      disabled={disabled}
       onClick={onClick}
       className={clsx(
-        'group/nav relative flex h-11 w-full cursor-pointer items-center rounded-xl text-left transition-colors duration-200',
+        'group/nav relative flex h-11 w-full items-center rounded-xl text-left transition-colors duration-200',
+        disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer',
         isActive ? 'text-primary' : 'text-sidebar-foreground/62 hover:text-sidebar-foreground',
       )}
     >
@@ -541,6 +547,30 @@ export default function AppShell({
   const [nativeBackdrop, setNativeBackdrop] = useState(false);
   const [isMaximised, setIsMaximised] = useState(false);
   const [sidebarExpanded, setSidebarExpanded] = useState(readStoredSidebarExpanded);
+  // BS1 软开关机：关机零转无灯、开机一档默认灯，蓝牙不断。
+  // 开/关只认设备自己上报的状态帧，不设本地默认值：目标 >0 为开机，
+  // 当前与目标都为 0 为关机，挡位模式在转（目标是会话回显）为开机，
+  // 实时模式目标 0 还在转是停转过渡。识别不了就禁用，不发命令；
+  // 后端下发前还会只读查询复核，失败回滚，界面随状态帧自然更新。
+  const deviceModel = useAppStore((state) => state.deviceModel);
+  const fanData = useAppStore((state) => state.fanData);
+  const devicePowerState: 'on' | 'off' | 'unknown' = !isConnected || !fanData
+    ? 'unknown'
+    : fanData.targetRpm > 0
+      ? 'on'
+      : fanData.currentRpm === 0
+        ? 'off'
+        : (fanData.currentMode & 1) === 0
+          ? 'on'
+          : 'unknown';
+  const [devicePowerLoading, setDevicePowerLoading] = useState(false);
+  const handleDevicePower = useCallback(async () => {
+    if (!isConnected || devicePowerLoading || devicePowerState === 'unknown') return;
+    setDevicePowerLoading(true);
+    try {
+      await App.SetDevicePower(devicePowerState !== 'on');
+    } catch { /* noop */ } finally { setDevicePowerLoading(false); }
+  }, [isConnected, devicePowerLoading, devicePowerState]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const previousActiveTabRef = useRef<ActiveTab>(activeTab);
 
@@ -731,6 +761,22 @@ export default function AppShell({
               role="tab"
             />
           ))}
+          {deviceModel === 'BS1' && (
+            <SidebarNavButton
+              icon={Power}
+              label={`${t('controlPanel.device.devicePowerTitle')} · ${t(
+                devicePowerState === 'on'
+                  ? 'controlPanel.device.devicePowerOn'
+                  : devicePowerState === 'off'
+                    ? 'controlPanel.device.devicePowerOff'
+                    : 'controlPanel.device.devicePowerUnknown',
+              )}`}
+              isActive={devicePowerState === 'on'}
+              expanded={sidebarExpanded}
+              onClick={handleDevicePower}
+              disabled={!isConnected || devicePowerLoading || devicePowerState === 'unknown'}
+            />
+          )}
         </nav>
 
         <div className="flex flex-col gap-1 pb-5" style={NO_DRAG_STYLE}>

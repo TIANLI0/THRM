@@ -34,6 +34,9 @@ type BLEManager struct {
 	mutex          sync.RWMutex
 	logger         types.Logger
 	currentFanData *types.FanData
+	// currentFanDataAt 是最近一帧 0xEF 状态通知的到达时间。开关机识别只采信
+	// 新鲜状态帧，断连前缓存的转速不能拿来判断现在的开/关。
+	currentFanDataAt time.Time
 
 	onFanDataUpdate func(data *types.FanData)
 	onDisconnect    func()
@@ -377,6 +380,7 @@ func (b *BLEManager) handleHIDFrame(raw []byte) {
 
 	b.mutex.Lock()
 	b.currentFanData = fanData
+	b.currentFanDataAt = time.Now()
 	b.mutex.Unlock()
 
 	if b.onFanDataUpdate != nil {
@@ -564,6 +568,7 @@ func (b *BLEManager) enableNotifications() {
 		if fanData != nil {
 			b.mutex.Lock()
 			b.currentFanData = fanData
+			b.currentFanDataAt = time.Now()
 			b.mutex.Unlock()
 
 			if b.onFanDataUpdate != nil {
@@ -835,6 +840,8 @@ func (b *BLEManager) Disconnect() {
 
 	b.isConnected = false
 	b.realtimeMode = false
+	b.currentFanData = nil
+	b.currentFanDataAt = time.Time{}
 
 	// 防止与 handleDisconnect 竞争导致 stopChan 被重复关闭。
 	select {
@@ -900,6 +907,8 @@ func (b *BLEManager) resetConnectionLocked() (wasConnected bool, transport *bs1H
 	b.isConnected = false
 	b.realtimeMode = false
 	b.hidTransport = nil
+	b.currentFanData = nil
+	b.currentFanDataAt = time.Time{}
 
 	select {
 	case <-b.stopChan:
@@ -975,6 +984,21 @@ func (b *BLEManager) GetCurrentFanData() *types.FanData {
 	b.mutex.RLock()
 	defer b.mutex.RUnlock()
 	return b.currentFanData
+}
+
+// currentFanDataSnapshot 返回最近状态帧及其到达时间，供开关机识别判新鲜度。
+func (b *BLEManager) currentFanDataSnapshot() (*types.FanData, time.Time) {
+	b.mutex.RLock()
+	defer b.mutex.RUnlock()
+	return b.currentFanData, b.currentFanDataAt
+}
+
+// clearCurrentFanData 在新连接尝试前丢弃上一会话的状态帧。
+func (b *BLEManager) clearCurrentFanData() {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+	b.currentFanData = nil
+	b.currentFanDataAt = time.Time{}
 }
 
 // SetFanSpeed 设置 BS1 实时目标转速。

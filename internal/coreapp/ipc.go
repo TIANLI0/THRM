@@ -50,6 +50,7 @@ var ipcRequestHandlers = map[ipc.RequestType]ipcRequestHandler{
 	ipc.ReqSetCustomSpeed:      (*CoreApp).handleIPCSetCustomSpeed,
 	ipc.ReqSetGearLight:        (*CoreApp).handleIPCSetGearLight,
 	ipc.ReqSetPowerOnStart:     (*CoreApp).handleIPCSetPowerOnStart,
+	ipc.ReqSetDevicePower:      (*CoreApp).handleIPCSetDevicePower,
 	ipc.ReqSetSmartStartStop:   (*CoreApp).handleIPCSetSmartStartStop,
 	ipc.ReqSetBrightness:       (*CoreApp).handleIPCSetBrightness,
 	ipc.ReqSetLightStrip:       (*CoreApp).handleIPCSetLightStrip,
