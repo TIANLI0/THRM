@@ -4,27 +4,45 @@
 
 ## [Unreleased]
 
-### 更新亮点 / Highlights
+## [3.11.0] - 2026-12-19
 
-在「风扇曲线」中打开「智能变频」，保持「自适应学习」开启即可。日常使用无需跑压力测试、测噪音或定期重置。切到手动挡位后，学习会暂停。
+### 自适应学习，减少风扇频繁变速
 
-- **减少频繁调速。** 持续升温时加快响应，负载回落后逐渐减速，给机身留出散热时间。明显高温会直接参与调速。
-- **等散热效果稳定再学习。** 外置风扇达到目标转速后，至少等待 12 秒，再连续观察至少 24 秒。温度仍在变化、负载突变或转速反馈失效时，暂不更新曲线。
-- **各方案独立学习。** 在「学习偏好与记录」中可查看和重置当前方案的调整。手动编辑曲线时，改过的点会从新设定值开始学习，其他点保留原有结果。
+在「风扇曲线」中开启「智能变频」和「自适应学习」即可。日常使用时，THRM 会根据外置散热器的实际降温效果调整转速，无需专门跑压力测试或校准噪音。
 
-Open **Fan curve**, turn on **Smart control** and leave **Adaptive learning** enabled. No stress tests, noise measurements or periodic resets are required. Learning pauses in manual mode.
+- 温度持续上升时，风扇会更快提速。负载回落后，风扇会逐步减速，给机身留出散热时间。遇到明显高温时，THRM 会直接参考实测温度。
+- 风扇达到目标转速后，THRM 至少等待 12 秒，再连续观察至少 24 秒。温度尚未稳定、负载突变或转速反馈丢失时，暂停学习。
+- 各曲线方案分别保存学习结果，可在「学习偏好与记录」中查看或重置。编辑曲线后，只有改过的点需要重新学习。切换到手动挡位时，学习会暂停。
 
-- **Fewer speed changes.** The fan responds faster to sustained temperature rises and slows gradually as the laptop sheds residual heat. High temperatures are taken into account immediately.
-- **Time for cooling to take effect.** Once the external fan reaches its target speed, THRM waits at least 12 seconds and then observes at least 24 seconds of readings. Learning pauses if the temperature drifts, the load changes abruptly or RPM feedback is lost.
-- **Separate results for each profile.** Review or reset the current profile under **Preferences and learned offsets**. Edited curve points start learning from their new values. Other points keep their adjustments.
+### 设备与控制
 
-### 修复与改进 / Fixes and Improvements
+- 散热器意外断开后，THRM 会清除过期转速，提示检查电源和连接，并尝试重连。#63
+- 如果自定义转速阻止了智能变频，首页和托盘都会提示先关闭自定义转速。即使 Windows 通知静音，也能看到托盘提示。#64
+- BS3 普通版的快捷键只在静音、标准、强劲三挡间循环。用机身按键换挡后，快捷键会从设备上报的实际挡位继续切换。#68
+- BS2、BS3 普通版会跳过不支持的灯带指令，减少蓝牙通信超时和反复重连。#66
+- 电脑睡眠或关机时，THRM 不再向 BS1 发送停转和关灯指令。如需停转和关灯，请手动关闭散热器。感谢 @hao7259 的贡献。#67
 
-- 散热器意外断开时会清除过期转速、提示检查连接并尝试重连。 / THRM clears stale RPM readings, prompts you to check the connection and tries to reconnect after an unexpected disconnect.
-- 智能变频无法开启时，界面和托盘都会显示原因，即使系统通知已静音。 / The app and tray explain why smart control could not start, even when notifications are muted.
-- 手动调挡遵守设备支持的范围，使用硬件按键换挡后会同步显示。 / Manual gear changes respect device limits and the app tracks changes made with hardware buttons.
-- BS1 关机或睡眠时不再发送停转或关灯命令。BS2 和 BS3 会跳过不支持的灯光指令。 / THRM no longer sends fan-stop or lights-off commands to BS1 during shutdown or sleep. It skips unsupported lighting commands on BS2 and BS3.
-- 桌面框架和前端运行时已同步更新至 Wails 3.2.0-nightly.20261205。 / The desktop framework and frontend runtime now use Wails 3.2.0-nightly.20261205.
+### Adaptive learning for steadier fan speeds
+
+Enable Smart control and Adaptive learning under Fan curve. THRM learns how your external cooler affects laptop temperatures during everyday use. No stress test or noise calibration is required.
+
+- The fan ramps up faster during sustained temperature rises and slows down gradually as the laptop sheds residual heat. High readings affect fan control immediately.
+- Once the fan reaches its target speed, THRM waits at least 12 seconds and then monitors conditions for at least another 24 seconds. Learning pauses if temperatures are unstable, the load changes abruptly or RPM feedback is lost.
+- Each curve profile keeps its own adjustments. Review or reset them under Preferences and learned offsets. Only edited points need to be learned again. Switching to manual mode pauses learning.
+
+### Devices and controls
+
+- After an unexpected disconnect, THRM clears stale RPM readings, prompts you to check power and connectivity, and tries to reconnect.
+- When a custom fan speed prevents Smart control from starting, both the home screen and the tray explain how to switch modes. Tray feedback remains visible when Windows notifications are muted.
+- On the standard BS3, the hotkey cycles through the three supported gears. After a hardware button press, cycling continues from the gear reported by the device.
+- Standard BS2 and BS3 models skip unsupported lighting commands to reduce Bluetooth timeouts and repeated reconnects.
+- When the computer sleeps or shuts down, THRM no longer sends fan-stop or lights-off commands to BS1. Turn the cooler off manually if needed.
+
+### 运行环境 / Runtime
+
+桌面框架与前端运行时已同步更新至 Wails 3.2.0-nightly.20261205。
+
+The desktop framework and frontend runtime now both use Wails 3.2.0-nightly.20261205.
 
 ## [3.10.0] - 2026-12-07
 
