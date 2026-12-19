@@ -16,6 +16,7 @@
 
 [官网](https://thrm.tianli0.top) ·
 [下载](#下载与安装) ·
+[更新日志](CHANGELOG.md) ·
 [功能](#主要功能) ·
 [设备兼容性](#设备兼容性) ·
 [常见问题](#常见问题) ·
@@ -156,7 +157,7 @@ THRM 的 Windows 发布包（安装包、卸载程序、`THRM.exe`、`THRM Core.
 
 请只从 [GitHub Releases](https://github.com/TIANLI0/THRM/releases) 下载；Pull Request、普通分支构建和 CI 临时构建不签名，带标签的正式发布和通过 workflow_dispatch 生成的预发布会自动签名。
 
-以 `-test` 结尾的标签（例如 `v0.0.0-test.1`）会创建 GitHub 预发布，更新日志会明确标注为测试版本，不代表正式发布。
+包含 `-test` 的标签（例如 `v0.0.0-test.1`）会创建 GitHub 预发布，更新日志会明确标注为测试版本。
 
 ### Linux
 
@@ -654,7 +655,28 @@ bun run build
 
 Pull Request 和推送到主要分支时，GitHub Actions 会分别构建 Windows 与 Linux 版本。
 
-推送 `v*` 或 `V*` 标签后，发布流程会自动生成；标签包含 `-test` 时会标记为测试预发布：
+## 更新日志与发布
+
+将用户可见的变化写入仓库根目录 [CHANGELOG.md](CHANGELOG.md) 的 `## [Unreleased]` 下，用 `###` 分组。发布时，GitHub Actions 只取目标章节的正文。应用和官网都从 GitHub Release 读取这份内容。
+
+| 发布方式 | 选取规则 |
+| --- | --- |
+| 推送正式标签，如 `v3.10.0` 或 `V3.10.0` | 只取 `## [3.10.0]`。版本后缀也要完整匹配。 |
+| 手动运行 Build and Release 并勾选 `publish_release` | 优先取同名标签的章节，如 `## [nightly-20261216]`，没有时取 `## [Unreleased]`，并加上预览提示。 |
+| 推送测试标签，如 `v0.0.0-test.1` | 优先取 `## [0.0.0-test.1]`，没有时取 `## [Unreleased]`，并加上测试提示。 |
+
+正式发布前，把 `## [Unreleased]` 改为 `## [版本号] - YYYY-MM-DD`，再在上方留一个空的 `## [Unreleased]`。同步更新 [build/config.yml](build/config.yml) 的 `info.version` 后再打标签。仅修改日志不会触发发布。版本重复、所需章节缺失或正文为空时，工作流会在打包和签名前报错。
+
+在仓库根目录用 Python 3.9 或更高版本预览发布正文并运行测试。
+
+```bash
+python scripts/release_notes.py stable v3.10.0
+python scripts/release_notes.py preview nightly-20261216
+python scripts/release_notes.py test v0.0.0-test.1
+python -m unittest scripts.test_release_notes
+```
+
+GitHub Release 包含以下安装包和便携版。
 
 ```text
 THRM-amd64-installer.exe

@@ -36,7 +36,7 @@ on:
         required: false
         type: string
       publish_release:
-        description: 'Publish the preview pre-release (compares last formal release -> current commit).'
+        description: 'Publish a preview using its tag or [Unreleased] in CHANGELOG.md.'
         required: false
         default: true
         type: boolean
@@ -59,24 +59,21 @@ jobs:
       should_build: ${{ steps.plan.outputs.should_build }}
       should_publish_release: ${{ steps.plan.outputs.should_publish_release }}
       should_sign: ${{ steps.plan.outputs.should_sign }}
-      release_type: ${{ steps.plan.outputs.release_type }}
-      is_prerelease: ${{ steps.plan.outputs.is_prerelease }}
+      release_kind: ${{ steps.plan.outputs.release_kind }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
       release_name: ${{ steps.plan.outputs.release_name }}
-      release_label: ${{ steps.plan.outputs.release_label }}
-      release_date: ${{ steps.plan.outputs.release_date }}
-      release_guidance: ${{ steps.plan.outputs.release_guidance }}
       build_version: ${{ steps.plan.outputs.build_version }}
-      target_commitish: ${{ steps.plan.outputs.target_commitish }}
-      target_branch: ${{ steps.plan.outputs.target_branch }}
       previous_stable_tag: ${{ steps.plan.outputs.previous_stable_tag }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # Needs tags and history: latest_stable_tag and has_effective_changes below.
-          fetch-depth: 0
+          # Only Linux preview package versioning needs the previous reachable tag.
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && '0' || '1' }}
+
+      - name: Test changelog selection
+        run: python3 -m unittest scripts.test_release_notes
 
       - name: Determine release plan
         id: plan
@@ -86,128 +83,75 @@ jobs:
           MANUAL_PUBLISH: ${{ github.event.inputs.publish_release || 'false' }}
         run: |
           set -euo pipefail
-
-          {
-            echo "should_build=false"
-            echo "should_publish_release=false"
-            echo "should_sign=false"
-            echo "release_type=none"
-            echo "is_prerelease=false"
-            echo "release_tag="
-            echo "release_name="
-            echo "release_label="
-            echo "release_date=$(TZ=Asia/Shanghai date +%F)"
-            echo "release_guidance="
-            echo "build_version="
-            echo "target_commitish=${GITHUB_SHA}"
-            echo "target_branch=main"
-            echo "previous_stable_tag="
-          } >> "$GITHUB_OUTPUT"
-
-          # Keep in sync with on.*.paths-ignore above.
-          has_effective_changes() {
-            local sha="$1"
-            if git show --pretty="" --name-only "$sha" \
-              | grep -Ev '^(ota/|website/|docs/|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$|.*\.md$)' \
-              | grep -q .; then
-              return 0
-            fi
-
-            return 1
-          }
-
-          should_publish=false
-
-          # Latest formal-release tag (v*/V*) reachable from the built commit.
-          # The preview compares this tag -> the current commit ("all changes since the last formal release").
-          latest_stable_tag=$(git tag --list 'v*' 'V*' --sort=-v:refname --merged "${GITHUB_SHA}" | head -n1 || true)
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
 
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${MANUAL_PUBLISH}" == "true" ]]; then
-            should_publish=true
-            today=$(TZ=Asia/Shanghai date +%Y%m%d)
-            release_tag="${MANUAL_PRERELEASE_TAG:-nightly-$today}"
-
-            {
-              echo "should_build=true"
-              echo "should_publish_release=true"
-              echo "release_type=prerelease"
-              echo "is_prerelease=true"
-              echo "release_tag=$release_tag"
-              echo "release_name=Pre-release $release_tag"
-              echo "release_label=pre-release"
-              echo "release_guidance=This is a preview pre-release covering all changes since the last formal release. Make it clear that details may still change and do not phrase it as a final stability promise."
-              echo "build_version=$release_tag"
-              echo "release_date=$(TZ=Asia/Shanghai date +%F)"
-              echo "target_commitish=${GITHUB_SHA}"
-              echo "target_branch=${GITHUB_REF_NAME}"
-              echo "previous_stable_tag=$latest_stable_tag"
-            } >> "$GITHUB_OUTPUT"
-          elif [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
-            # A pushed v* tag is an explicit request to release, so it always builds and
-            # publishes. paths-ignore does not apply to tag pushes; this job used to skip
-            # tags whose commit only touched ignored paths, which silently left a tag with
-            # no release. Now that case only gets a notice.
-            if ! has_effective_changes "${GITHUB_SHA}"; then
-              echo "::notice::The tagged commit only touches docs/website/ota paths; publishing ${GITHUB_REF_NAME} anyway."
+            release_tag="${MANUAL_PRERELEASE_TAG:-nightly-$(TZ=Asia/Shanghai date +%Y%m%d)}"
+            if ! git check-ref-format "refs/tags/$release_tag"; then
+              echo "::error::Invalid preview tag"
+              exit 1
             fi
-            should_publish=true
+            release_kind=preview
+            release_name="Pre-release $release_tag"
+            build_version="$release_tag"
 
-            normalized_tag="${GITHUB_REF_NAME#v}"
-            normalized_tag="${normalized_tag#V}"
-            normalized_tag_lc="${normalized_tag,,}"
-
-            # A test tag must never look like a stable release. It creates a GitHub
-            # pre-release and the final notes add an explicit test notice.
-            if [[ "$normalized_tag_lc" == *-test* ]]; then
-              {
-                echo "should_build=true"
-                echo "should_publish_release=true"
-                echo "release_type=prerelease"
-                echo "is_prerelease=true"
-                echo "release_tag=${GITHUB_REF_NAME}"
-                echo "release_name=Test pre-release ${GITHUB_REF_NAME}"
-                echo "release_label=Test pre-release"
-                echo "release_guidance=This is a test pre-release for validating the release pipeline. State clearly that it is not a production release. Do not describe it as stable."
-                echo "build_version=$normalized_tag"
-              } >> "$GITHUB_OUTPUT"
-            else
-              # build/config.yml info.version is the single source of the version: it goes
-              # into the exe resources, the installer and the Linux packages. A release tag
-              # that disagrees with it would ship binaries reporting a different version, so
-              # refuse to publish. A suffixed tag (v3.9.0-rc1) must match on its x.y.z part.
-              config_version=$(sed -nE 's/^[[:space:]]+version:[[:space:]]*"?([^"#[:space:]]+)"?.*/\1/p' build/config.yml | head -n1)
-              if [[ -z "$config_version" ]]; then
-                echo "::error file=build/config.yml::Could not parse info.version from build/config.yml"
-                exit 1
-              fi
-              if [[ "${normalized_tag%%-*}" != "$config_version" ]]; then
-                echo "::error file=build/config.yml::Tag ${GITHUB_REF_NAME} does not match build/config.yml info.version ${config_version}. Bump info.version in the tagged commit (or fix the tag), then re-tag."
-                exit 1
-              fi
-              echo "Tag ${GITHUB_REF_NAME} matches build/config.yml info.version ${config_version}"
-
-              {
-                echo "should_build=true"
-                echo "should_publish_release=true"
-                echo "release_type=stable"
-                echo "is_prerelease=false"
-                echo "release_tag=${GITHUB_REF_NAME}"
-                echo "release_name=${GITHUB_REF_NAME}"
-                echo "release_label=formal release"
-                echo "release_guidance=This is a formal release. Emphasize stable delivery and user-visible changes, but only state facts supported by the commit data."
-                echo "build_version=$normalized_tag"
-              } >> "$GITHUB_OUTPUT"
-            fi
+            # The Linux packages use this to order nightly builds relative to stable releases.
+            latest_stable_tag=$(git tag --list 'v*' 'V*' --sort=-v:refname --merged "${GITHUB_SHA}" | head -n1 || true)
+            echo "previous_stable_tag=$latest_stable_tag" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            # A tag push publishes even if the tagged commit only changed CHANGELOG.md.
+            release_tag="$GITHUB_REF_NAME"
+            release_kind=stable
+            release_name="$release_tag"
+            build_version="${release_tag#[vV]}"
           else
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            # Branches, PRs and manual build-only runs need no release notes or signing.
+            echo "should_publish_release=false" >> "$GITHUB_OUTPUT"
+            echo "should_sign=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
-          # Sign exactly what gets published (tag releases and manual preview releases) with
-          # the Certum certificate (TIANLI0/codesign); PR and branch artifacts stay unsigned
-          # development builds.
-          if [[ "$should_publish" == "true" ]]; then
-            echo "should_sign=true" >> "$GITHUB_OUTPUT"
+          if [[ "${release_tag,,}" == *-test* ]]; then
+            release_kind=test
+            release_name="Test pre-release $release_tag"
+          elif [[ "$release_kind" == "stable" ]]; then
+            # Package metadata uses info.version. Match x.y.z here, but select the full
+            # version (including any suffix) from CHANGELOG.md below.
+            config_version=$(sed -nE 's/^[[:space:]]+version:[[:space:]]*"?([^"#[:space:]]+)"?.*/\1/p' build/config.yml | head -n1)
+            if [[ -z "$config_version" ]]; then
+              echo "::error file=build/config.yml::Could not parse info.version from build/config.yml"
+              exit 1
+            fi
+            if [[ "${build_version%%-*}" != "$config_version" ]]; then
+              echo "::error file=build/config.yml::Tag $release_tag does not match build/config.yml info.version ${config_version}. Bump info.version in the tagged commit (or fix the tag), then re-tag."
+              exit 1
+            fi
           fi
+
+          {
+            echo "should_publish_release=true"
+            echo "should_sign=true"
+            echo "release_kind=$release_kind"
+            echo "release_tag=$release_tag"
+            echo "release_name=$release_name"
+            echo "build_version=$build_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Select release notes from CHANGELOG.md
+        if: steps.plan.outputs.should_publish_release == 'true'
+        env:
+          RELEASE_KIND: ${{ steps.plan.outputs.release_kind }}
+          RELEASE_TAG: ${{ steps.plan.outputs.release_tag }}
+        run: python3 scripts/release_notes.py "$RELEASE_KIND" -- "$RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Save release notes
+        if: steps.plan.outputs.should_publish_release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+          retention-days: 1
 
   # Quality gate. Independent of prepare-release so it runs on every PR and push in
   # parallel with the builds; publish-release waits for it.
@@ -843,11 +787,11 @@ jobs:
       contents: write
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - name: Download release notes
+        uses: actions/download-artifact@v8
         with:
-          # Release notes walk the commit range since the previous tag.
-          fetch-depth: 0
+          name: release-notes
+          path: dist/notes
 
       - name: Download Windows release assets
         uses: actions/download-artifact@v8
@@ -861,365 +805,15 @@ jobs:
           name: release-linux
           path: dist/linux
 
-      - name: Prepare release notes context
-        id: release_context
-        shell: pwsh
-        env:
-          RELEASE_TYPE: ${{ needs.prepare-release.outputs.release_type }}
-          REPO_NAME: ${{ github.repository }}
-          RELEASE_NAME: ${{ needs.prepare-release.outputs.release_name }}
-          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
-          RELEASE_LABEL: ${{ needs.prepare-release.outputs.release_label }}
-          RELEASE_DATE: ${{ needs.prepare-release.outputs.release_date }}
-          RELEASE_GUIDANCE: ${{ needs.prepare-release.outputs.release_guidance }}
-          TARGET_COMMITISH: ${{ needs.prepare-release.outputs.target_commitish }}
-          PREVIOUS_STABLE_TAG: ${{ needs.prepare-release.outputs.previous_stable_tag }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          New-Item -ItemType Directory -Force -Path build/release-context | Out-Null
-
-          $releaseType = $env:RELEASE_TYPE
-          $compareSummary = ''
-          $commitLines = @()
-          $fileLines = @()
-          $rawFileLines = @()
-          $aiScopedCommitLines = @()
-          $aiScopedFileLines = @()
-          $codeContextLines = @()
-          $rangeSpec = ''
-          $allowedSourceFilePattern = '(?i)\.(go|tsx|ts|cs|csproj|nsi)$'
-          $allowedPathspecs = @(
-            ':(glob)**/*.go',
-            ':(glob)**/*.ts',
-            ':(glob)**/*.tsx',
-            ':(glob)**/*.cs',
-            ':(glob)**/*.csproj',
-            ':(glob)**/*.nsi'
-          )
-
-          if ($releaseType -eq 'stable') {
-            $currentTag = $env:RELEASE_TAG
-            $previousTag = (git describe --tags --abbrev=0 "$currentTag^" 2>$null)
-            if ($LASTEXITCODE -ne 0) {
-              $previousTag = ''
-            }
-            $previousTag = "$previousTag".Trim()
-
-            if ([string]::IsNullOrWhiteSpace($previousTag)) {
-              $compareSummary = "Formal release $currentTag; no earlier tag was found, so the notes should be based on the currently visible recent commits for this tag."
-              $commitLines = @(git log $currentTag --pretty=format:"- %h %s (%an, %ad)" --date=short --max-count=60)
-              $fileLines = @(git log $currentTag --name-only --pretty=format: --max-count=60 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
-              $rangeSpec = "$currentTag"
-            } else {
-              $range = "$previousTag..$currentTag"
-              $compareSummary = "Formal release $currentTag; change range $range."
-              $commitLines = @(git log $range --pretty=format:"- %h %s (%an, %ad)" --date=short --max-count=60)
-              $fileLines = @(git log $range --name-only --pretty=format: --max-count=60 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
-              $rangeSpec = "$range"
-            }
-          } else {
-            $previousStableTag = "$($env:PREVIOUS_STABLE_TAG)".Trim()
-            $currentRef = "$($env:TARGET_COMMITISH)".Trim()
-            if ([string]::IsNullOrWhiteSpace($currentRef)) {
-              $currentRef = 'HEAD'
-            }
-
-            if ([string]::IsNullOrWhiteSpace($previousStableTag)) {
-              $compareSummary = "Preview pre-release $($env:RELEASE_TAG); no earlier formal release tag was found, so the notes cover the currently visible recent commits."
-              $commitLines = @(git log $currentRef --pretty=format:"- %h %s (%an, %ad)" --date=short --max-count=100)
-              $fileLines = @(git log $currentRef --name-only --pretty=format: --max-count=100 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
-              $rangeSpec = "$currentRef"
-            } else {
-              $range = "$previousStableTag..$currentRef"
-              $compareSummary = "Preview pre-release $($env:RELEASE_TAG) covering all changes since the last formal release $previousStableTag (change range $range)."
-              $commitLines = @(git log $range --pretty=format:"- %h %s (%an, %ad)" --date=short --max-count=100)
-              $fileLines = @(git log $range --name-only --pretty=format: --max-count=100 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
-              $rangeSpec = "$range"
-            }
-          }
-
-          if (-not $commitLines -or $commitLines.Count -eq 0) {
-            $commitLines = @('- No commit list could be extracted. Summarize conservatively from the release scope only.')
-          }
-
-          if (-not $fileLines -or $fileLines.Count -eq 0) {
-            $rawFileLines = @()
-            $fileLines = @('- No file list could be extracted.')
-          } else {
-            $rawFileLines = @($fileLines)
-            $fileLines = $fileLines | ForEach-Object { "- $_" }
-          }
-
-          $allCommitLines = @($commitLines)
-          $nonUserFacingPathPattern = '^(?:\.github/|\.vscode/|scripts/|ota/|website/|internal/(?:deviceproto|ipc|logger|types|version|plugins|hotkey|powernotify|appmeta)/|docs/assets/)'
-          $nonUserFacingFilePattern = '(?i)\.md$'
-
-          $commitHasUserVisibleFiles = @{}
-          foreach ($line in $allCommitLines) {
-            $m = [System.Text.RegularExpressions.Regex]::Match($line, '^-\s+([0-9a-f]+)\s+')
-            if (-not $m.Success) {
-              continue
-            }
-
-            $shortHash = $m.Groups[1].Value
-            $changedInCommit = @(git show --pretty=format: --name-only $shortHash | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
-            $effectiveInCommit = @(
-              $changedInCommit | Where-Object {
-                ($_ -notmatch $nonUserFacingPathPattern) -and
-                ($_ -notmatch $nonUserFacingFilePattern)
-              }
-            )
-            $commitHasUserVisibleFiles[$shortHash] = ($effectiveInCommit.Count -gt 0)
-          }
-
-          $nonUserFacingCommitPattern = '(?i)^-\s+[0-9a-f]+\s+(?:chore|ci|build|test|tests|refactor|style|perf|docs|revert)(?:\([^)]+\))?:'
-          $internalNoiseKeywordPattern = '(?i)(workflow|pipeline|lint|format|typo|internal only|debug log|telemetry|deps only|dependency bump|no user impact)'
-          $userVisibleCommitLines = @(
-            $allCommitLines | Where-Object {
-              $m = [System.Text.RegularExpressions.Regex]::Match($_, '^-\s+([0-9a-f]+)\s+')
-              $hasEffectiveFiles = $true
-              if ($m.Success -and $commitHasUserVisibleFiles.ContainsKey($m.Groups[1].Value)) {
-                $hasEffectiveFiles = [bool]$commitHasUserVisibleFiles[$m.Groups[1].Value]
-              }
-
-              $hasEffectiveFiles -and
-              ($_ -notmatch $nonUserFacingCommitPattern) -and
-              ($_ -notmatch $internalNoiseKeywordPattern)
-            }
-          )
-
-          if (-not $userVisibleCommitLines -or $userVisibleCommitLines.Count -eq 0) {
-            $userVisibleCommitLines = @('- No clearly user-visible changes could be confirmed from commit subjects. Keep notes minimal and do not infer hidden/internal changes.')
-          }
-
-          $userVisibleRawFiles = @(
-            $rawFileLines | Where-Object {
-              -not [string]::IsNullOrWhiteSpace($_) -and
-              ($_ -notmatch $nonUserFacingPathPattern) -and
-              ($_ -notmatch $nonUserFacingFilePattern)
-            }
-          )
-          $userVisibleFileLines = @()
-          if (-not $userVisibleRawFiles -or $userVisibleRawFiles.Count -eq 0) {
-            $userVisibleFileLines = @('- No clearly user-visible file changes could be confirmed. Do not list internal-only scope.')
-          } else {
-            $userVisibleFileLines = $userVisibleRawFiles | ForEach-Object { "- $_" }
-          }
-
-          $aiScopedRawFiles = @(
-            $rawFileLines | Where-Object {
-              -not [string]::IsNullOrWhiteSpace($_) -and
-              ($_ -match $allowedSourceFilePattern)
-            } | Sort-Object -Unique
-          )
-
-          if (-not $aiScopedRawFiles -or $aiScopedRawFiles.Count -eq 0) {
-            $aiScopedFileLines = @('- No changed files matched allowed source extensions (.go/.tsx/.ts/.cs/.csproj/.nsi).')
-          } else {
-            $aiScopedFileLines = $aiScopedRawFiles | ForEach-Object { "- $_" }
-          }
-
-          $commitHasAllowedFiles = @{}
-          foreach ($line in $allCommitLines) {
-            $m = [System.Text.RegularExpressions.Regex]::Match($line, '^-\s+([0-9a-f]+)\s+')
-            if (-not $m.Success) {
-              continue
-            }
-
-            $shortHash = $m.Groups[1].Value
-            $changedInCommit = @(git show --pretty=format: --name-only $shortHash | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
-            $allowedInCommit = @(
-              $changedInCommit | Where-Object {
-                $_ -match $allowedSourceFilePattern
-              }
-            )
-            $commitHasAllowedFiles[$shortHash] = ($allowedInCommit.Count -gt 0)
-          }
-
-          $aiScopedCommitLines = @(
-            $allCommitLines | Where-Object {
-              $m = [System.Text.RegularExpressions.Regex]::Match($_, '^-\s+([0-9a-f]+)\s+')
-              if (-not $m.Success) {
-                return $false
-              }
-              $shortHash = $m.Groups[1].Value
-              $commitHasAllowedFiles.ContainsKey($shortHash) -and [bool]$commitHasAllowedFiles[$shortHash]
-            }
-          )
-
-          if (-not $aiScopedCommitLines -or $aiScopedCommitLines.Count -eq 0) {
-            $aiScopedCommitLines = @('- No commits touched allowed source extensions in this release scope.')
-          }
-
-          $codeCommitHashes = @()
-          if (-not [string]::IsNullOrWhiteSpace($rangeSpec)) {
-            $codeCommitHashes = @(git log $rangeSpec --pretty=format:%H --max-count=60)
-          }
-
-          $maxCodeContextChars = 28000
-          $codeContextCharCount = 0
-          foreach ($hash in $codeCommitHashes) {
-            if ([string]::IsNullOrWhiteSpace($hash)) {
-              continue
-            }
-
-            $patchLines = @(git show --no-color --unified=3 --pretty=format:"commit %H %s" $hash -- $allowedPathspecs)
-            if ($LASTEXITCODE -ne 0 -or -not $patchLines -or $patchLines.Count -eq 0) {
-              continue
-            }
-
-            $patchText = ($patchLines -join [Environment]::NewLine).Trim()
-            if ([string]::IsNullOrWhiteSpace($patchText)) {
-              continue
-            }
-
-            if (($codeContextCharCount + $patchText.Length) -gt $maxCodeContextChars) {
-              $codeContextLines += '- Code diff context was truncated to keep prompt size manageable.'
-              break
-            }
-
-            $codeContextLines += $patchText
-            $codeContextLines += ''
-            $codeContextCharCount += $patchText.Length
-          }
-
-          if (-not $codeContextLines -or $codeContextLines.Count -eq 0) {
-            $codeContextLines = @('- No diff hunks were available for allowed source extensions in this release scope.')
-          }
-
-          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-          [System.IO.File]::WriteAllLines((Join-Path $PWD 'build/release-context/commits.txt'), $commitLines, $utf8NoBom)
-          [System.IO.File]::WriteAllLines((Join-Path $PWD 'build/release-context/files.txt'), $fileLines, $utf8NoBom)
-          [System.IO.File]::WriteAllLines((Join-Path $PWD 'build/release-context/user-visible-commits.txt'), $userVisibleCommitLines, $utf8NoBom)
-          [System.IO.File]::WriteAllLines((Join-Path $PWD 'build/release-context/user-visible-files.txt'), $userVisibleFileLines, $utf8NoBom)
-          [System.IO.File]::WriteAllLines((Join-Path $PWD 'build/release-context/ai-commits.txt'), $aiScopedCommitLines, $utf8NoBom)
-          [System.IO.File]::WriteAllLines((Join-Path $PWD 'build/release-context/ai-files.txt'), $aiScopedFileLines, $utf8NoBom)
-          [System.IO.File]::WriteAllLines((Join-Path $PWD 'build/release-context/code-context.txt'), $codeContextLines, $utf8NoBom)
-
-          # Scalar prompt variables are written to files so actions/ai-inference file_input
-          # can bind them without any YAML-escaping concerns.
-          [System.IO.File]::WriteAllText((Join-Path $PWD 'build/release-context/repo-name.txt'), "$($env:REPO_NAME)", $utf8NoBom)
-          [System.IO.File]::WriteAllText((Join-Path $PWD 'build/release-context/release-name.txt'), "$($env:RELEASE_NAME)", $utf8NoBom)
-          [System.IO.File]::WriteAllText((Join-Path $PWD 'build/release-context/release-tag.txt'), "$($env:RELEASE_TAG)", $utf8NoBom)
-          [System.IO.File]::WriteAllText((Join-Path $PWD 'build/release-context/release-label.txt'), "$($env:RELEASE_LABEL)", $utf8NoBom)
-          [System.IO.File]::WriteAllText((Join-Path $PWD 'build/release-context/release-date.txt'), "$($env:RELEASE_DATE)", $utf8NoBom)
-          [System.IO.File]::WriteAllText((Join-Path $PWD 'build/release-context/release-guidance.txt'), "$($env:RELEASE_GUIDANCE)", $utf8NoBom)
-          [System.IO.File]::WriteAllText((Join-Path $PWD 'build/release-context/compare-summary.txt'), "$compareSummary", $utf8NoBom)
-
-      - name: Generate AI release notes
-        id: ai_release_notes
-        continue-on-error: true
-        uses: actions/ai-inference@v2
-        with:
-          prompt-file: .github/prompts/release-notes.prompt.yml
-          model: ${{ vars.DEEPSEEK_RELEASE_NOTES_MODEL || 'deepseek-v4-flash' }}
-          endpoint: ${{ vars.DEEPSEEK_API_BASE_URL || 'https://api.deepseek.com' }}
-          token: ${{ secrets.DEEPSEEK_API_KEY }}
-          max-completion-tokens: 1800
-          file_input: |
-            repo_name: build/release-context/repo-name.txt
-            release_name: build/release-context/release-name.txt
-            release_tag: build/release-context/release-tag.txt
-            release_label: build/release-context/release-label.txt
-            release_date: build/release-context/release-date.txt
-            compare_summary: build/release-context/compare-summary.txt
-            release_guidance: build/release-context/release-guidance.txt
-            commit_summary: build/release-context/ai-commits.txt
-            changed_files: build/release-context/ai-files.txt
-            code_context: build/release-context/code-context.txt
-
-      - name: Finalize release notes
-        id: finalize_notes
-        shell: pwsh
-        env:
-          AI_RESPONSE_FILE: ${{ steps.ai_release_notes.outputs.response-file }}
-          RELEASE_NAME: ${{ needs.prepare-release.outputs.release_name }}
-          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
-          RELEASE_DATE: ${{ needs.prepare-release.outputs.release_date }}
-          RELEASE_LABEL: ${{ needs.prepare-release.outputs.release_label }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          function New-FallbackNotes {
-            param(
-              [string]$ReleaseName,
-              [string]$ReleaseTag,
-              [string]$ReleaseDate,
-              [string[]]$CommitLines,
-              [string[]]$FileLines
-            )
-
-            $lines = @(
-              "本次更新主要为日常维护与稳定性改进。",
-              "This update mainly contains routine maintenance and stability improvements.",
-              '',
-              '## 更新亮点 / Highlights',
-              '- 本次无明显的新功能变化 / No notable new features in this build.',
-              '',
-              '## 修复与改进 / Fixes and Improvements',
-              '- 常规维护与稳定性优化 / General maintenance and stability improvements.'
-            )
-
-            return (($lines -join [Environment]::NewLine).Trim() + [Environment]::NewLine)
-          }
-
-          $requiredHeadings = @(
-            '## 更新亮点 / Highlights',
-            '## 修复与改进 / Fixes and Improvements'
-          )
-
-          $notes = ''
-          $aiFile = $env:AI_RESPONSE_FILE
-
-          if (-not [string]::IsNullOrWhiteSpace($aiFile) -and (Test-Path $aiFile)) {
-            $candidate = (Get-Content $aiFile -Raw).Trim()
-            $isValid = -not [string]::IsNullOrWhiteSpace($candidate)
-            foreach ($heading in $requiredHeadings) {
-              if ($candidate -notmatch [System.Text.RegularExpressions.Regex]::Escape($heading)) {
-                $isValid = $false
-              }
-            }
-
-            if ($isValid) {
-              $notes = $candidate
-            } else {
-              Write-Warning 'AI release notes were empty or missing required headings. Falling back to conservative local notes.'
-            }
-          } else {
-            Write-Warning 'No AI release notes response file was produced. Falling back to conservative local notes.'
-          }
-
-          if ([string]::IsNullOrWhiteSpace($notes)) {
-            $fallbackCommitLines = @(Get-Content 'build/release-context/ai-commits.txt')
-            $fallbackFileLines = @(Get-Content 'build/release-context/ai-files.txt')
-            $notes = New-FallbackNotes -ReleaseName $env:RELEASE_NAME -ReleaseTag $env:RELEASE_TAG -ReleaseDate $env:RELEASE_DATE -CommitLines $fallbackCommitLines -FileLines $fallbackFileLines
-          }
-
-          if ($env:RELEASE_LABEL -eq 'Test pre-release') {
-            $testNotice = @(
-              '> ⚠️ 测试说明：此版本仅用于验证发布流程，不是正式发布。'
-              '> ⚠️ Test notice: this build only validates the release pipeline and is not a production release.'
-              ''
-            ) -join [Environment]::NewLine
-            $notes = $testNotice + [Environment]::NewLine + $notes.Trim()
-          }
-
-          $notesRelativePath = 'build/release-context/release-notes.md'
-          $notesFullPath = Join-Path $PWD $notesRelativePath
-          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-          [System.IO.File]::WriteAllText($notesFullPath, $notes.Trim() + [Environment]::NewLine, $utf8NoBom)
-
-          "notes_path=$notesRelativePath" >> $env:GITHUB_OUTPUT
-
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           name: ${{ needs.prepare-release.outputs.release_name }}
           tag_name: ${{ needs.prepare-release.outputs.release_tag }}
-          target_commitish: ${{ needs.prepare-release.outputs.target_commitish }}
-          prerelease: ${{ needs.prepare-release.outputs.is_prerelease }}
-          body_path: ${{ steps.finalize_notes.outputs.notes_path }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ needs.prepare-release.outputs.release_kind != 'stable' }}
+          body_path: dist/notes/release-notes.md
+          generate_release_notes: false
           files: |
             dist/windows/*
             dist/linux/*
