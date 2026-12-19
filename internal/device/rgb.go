@@ -64,6 +64,11 @@ func (m *Manager) HasLightStrip() bool {
 
 // SetLightStrip 设置灯带模式
 func (m *Manager) SetLightStrip(cfg types.LightStripConfig) error {
+	// 软关机期间抑制灯效重放，避免灯被自动点亮；开机只恢复输出开关，
+	// 关机期间改的灯效配置要等下次应用才下发。
+	if m.bs1PoweredOff() {
+		return nil
+	}
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 

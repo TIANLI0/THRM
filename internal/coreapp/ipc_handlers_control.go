@@ -66,6 +66,21 @@ func (a *CoreApp) handleIPCSetPowerOnStart(req ipc.Request) ipc.Response {
 	return a.successResponse(success)
 }
 
+func (a *CoreApp) handleIPCSetDevicePower(req ipc.Request) ipc.Response {
+	var params ipc.SetBoolParams
+	if err := json.Unmarshal(req.Data, &params); err != nil {
+		return a.errorResponse("解析参数失败: " + err.Error())
+	}
+	// 与自动控温/重放共用控制屏障串行：识别与下发期间监控循环不能插进来
+	// 写转速，开关失败回滚后也不会被并发周期立刻打回。
+	if !a.lockDeviceControlIfReady() {
+		return a.successResponse(false)
+	}
+	success := a.deviceManager.SetDevicePower(params.Enabled)
+	a.deviceControlMutex.Unlock()
+	return a.successResponse(success)
+}
+
 func (a *CoreApp) handleIPCSetSmartStartStop(req ipc.Request) ipc.Response {
 	var params ipc.SetStringParams
 	if err := json.Unmarshal(req.Data, &params); err != nil {

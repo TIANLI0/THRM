@@ -994,18 +994,9 @@ func (a *CoreApp) connectDeviceOnce(generation uint64, manual bool) bool {
 			return false
 		}
 
-		// BS1 的灯光输出在关机时被关掉了，这里只重新打开输出开关，
-		// 沿用设备 flash 里已经存好的灯效程序——不重传那 19 帧，也就不会多写一次闪存。
-		// Pro 型号在下面单独重放灯带设置。
-		if a.deviceManager.IsBS1() && a.configManager.Get().LightStrip.Mode != "off" && a.lockDeviceControlIfReady() {
-			if a.deviceManager.SetRGBOn() {
-				a.logInfo("已恢复灯光输出")
-			} else {
-				a.logError("恢复灯光输出失败")
-			}
-			a.deviceControlMutex.Unlock()
-		}
-
+		// BS1 连接时不自动恢复灯光/挡位：先只读识别设备自己的开/关状态，
+		// 状态由 0xEF 状态帧更新，开关与自动控温都以识别结果为准。
+		// 未识别或已关机时强行恢复，正是旧版把设备打回卡死状态的路径。
 		a.persistLastDeviceTransport(a.deviceManager.GetDeviceType())
 
 		if settings != nil && a.ipcServer != nil {
@@ -1181,6 +1172,13 @@ func (a *CoreApp) reapplyDeviceConfigLocked(reason string) error {
 // replayDeviceConfigLocked 与 reapplyDeviceConfigLocked 相同，但允许跳过灯带：
 // 启动路径已经在连接成功时单独下发过灯带，重复上传灯效帧毫无意义。
 func (a *CoreApp) replayDeviceConfigLocked(reason string, includeLightStrip bool) error {
+	if a.deviceManager.IsBS1() {
+		// BS1 不做连接/重连配置重放：不恢复挡位、转速、灯效与通电自启。
+		// 设备保持它被识别到的状态；识别为开机且智能控温开启时，监控循环
+		// 下一周期会按曲线接管，识别为关机/未知时自动路径整体门控。
+		a.logInfo("%s：BS1 跳过配置重放，保持设备识别状态 %s", reason, a.deviceManager.BS1PowerState())
+		return nil
+	}
 	cfg := a.configManager.Get()
 	var replayErrors []error
 
@@ -1419,6 +1417,11 @@ func (a *CoreApp) setAutomaticFanSpeed(rpm int) (ready, written bool) {
 	autoControl := false
 	a.configManager.View(func(cfg *types.AppConfig) { autoControl = cfg.AutoControl })
 	if !autoControl {
+		return false, false
+	}
+	// BS1 软关机/状态未知时自动控温整周期跳过：ready=false 让调用方
+	// 不记失败、不下周期重试，避免命令风暴打在已关机/不响应的设备上。
+	if !a.deviceManager.AutomaticControlAllowed() {
 		return false, false
 	}
 	return true, a.deviceManager.SetFanSpeed(rpm)

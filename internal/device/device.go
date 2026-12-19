@@ -199,18 +199,22 @@ func modelNameForProductID(productID uint16) string {
 
 // Manager 设备管理器
 type Manager struct {
-	device              *hid.Device
-	hidReportFormat     hidReportFormat
-	isConnected         bool
-	productID           uint16 // 当前连接的产品ID
-	deviceType          string // "hid" 或 "ble"
-	lastDeviceType      string // last successful transport, retained across disconnects
-	mutex               sync.RWMutex
-	logger              types.Logger
-	currentFanData      atomic.Pointer[types.FanData]
-	connectionGen       atomic.Uint64
-	debugCapture        atomic.Bool
-	idlePolling         atomic.Bool
+	device          *hid.Device
+	hidReportFormat hidReportFormat
+	isConnected     bool
+	productID       uint16 // 当前连接的产品ID
+	deviceType      string // "hid" 或 "ble"
+	lastDeviceType  string // last successful transport, retained across disconnects
+	mutex           sync.RWMutex
+	logger          types.Logger
+	currentFanData  atomic.Pointer[types.FanData]
+	connectionGen   atomic.Uint64
+	debugCapture    atomic.Bool
+	idlePolling     atomic.Bool
+	// bs1PowerState 是只读识别出的 BS1 开/关状态（未知/开/关）。自动控温、
+	// 灯效重放与连接重放只在识别为开机时才允许写设备；未知或关机一律抑制，
+	// 不能拿前端默认值或上次操作结果强行下发命令。
+	bs1PowerState       atomic.Int32
 	lastCommandedRPM    int
 	hasCommandedRPM     bool
 	realtimeMode        bool
@@ -345,7 +349,14 @@ func (m *Manager) ReconnectPollingRelaxable() bool {
 func (m *Manager) SetCallbacks(onFanDataUpdate func(data *types.FanData), onDisconnect func()) {
 	m.onFanDataUpdate = onFanDataUpdate
 	m.onDisconnect = onDisconnect
-	m.bleManager.SetCallbacks(onFanDataUpdate, m.handleBLELinkLost)
+	m.bleManager.SetCallbacks(func(data *types.FanData) {
+		// 0xEF 是设备自己上报的实时状态：物理按键开关机也靠它更新识别结果，
+		// 不需要主机为了确认状态再发任何控制命令。
+		m.noteBS1FanData(data)
+		if onFanDataUpdate != nil {
+			onFanDataUpdate(data)
+		}
+	}, m.handleBLELinkLost)
 }
 
 // handleBLELinkLost 处理 BS1 的意外断开（保活包写入失败）。
@@ -364,6 +375,7 @@ func (m *Manager) handleBLELinkLost() {
 	m.isConnected = false
 	m.deviceType = ""
 	m.currentFanData.Store(nil)
+	m.bs1PowerState.Store(int32(bs1PowerUnknown))
 	m.resetRealtimeControlStateLocked()
 	m.resetLightStateCacheLocked()
 	onDisconnect := m.onDisconnect
@@ -497,6 +509,8 @@ func (m *Manager) connect(preferLastTransport bool) (bool, map[string]string) {
 	//
 	// 这一步必须排在 shouldSkipBLEFallback 之前：上一次连的是 BS2 时该函数会
 	// 直接跳过整个 BLE 分支，插着的 BS1 就永远连不上。
+	m.bs1PowerState.Store(int32(bs1PowerUnknown))
+	m.bleManager.clearCurrentFanData()
 	if success, bs1Info := m.bleManager.ConnectHID(); success {
 		m.isConnected = true
 		// BS1 的 deviceType 仍是 DeviceTypeBLE：它表示"走 BS1 协议栈"，
@@ -606,6 +620,7 @@ func (m *Manager) disconnectGeneration(notify, detachOnTimeout bool, generation 
 		m.isConnected = false
 		m.deviceType = ""
 		m.currentFanData.Store(nil)
+		m.bs1PowerState.Store(int32(bs1PowerUnknown))
 		m.resetRealtimeControlStateLocked()
 		m.resetLightStateCacheLocked()
 		onDisconnect := notify && m.onDisconnect != nil
@@ -1146,9 +1161,15 @@ func (m *Manager) parseWorkMode(mode uint8) string {
 // SetFanSpeed 设置风扇转速
 func (m *Manager) SetFanSpeed(rpm int) bool {
 	if m.IsBS1() {
+		if m.bs1PoweredOff() {
+			return false
+		}
 		if err := m.bleManager.SetFanSpeed(rpm); err != nil {
 			m.logError("BS1 设置转速失败: %v", err)
 			return false
+		}
+		if rpm > 0 {
+			m.bs1PowerState.Store(int32(bs1PowerOn))
 		}
 		return true
 	}
@@ -1174,9 +1195,15 @@ func (m *Manager) SetCustomFanSpeed(rpm int) bool {
 		return false
 	}
 	if m.IsBS1() {
+		if m.bs1PoweredOff() {
+			return false
+		}
 		if err := m.bleManager.SetFanSpeed(rpm); err != nil {
 			m.logError("BS1 设置自定义转速失败: %v", err)
 			return false
+		}
+		if rpm > 0 {
+			m.bs1PowerState.Store(int32(bs1PowerOn))
 		}
 		return true
 	}
@@ -1420,6 +1447,9 @@ func realtimeRecoveryNeedsDisconnect(probeOK, recentResponse bool) bool {
 // EnterAutoMode 进入自动模式
 func (m *Manager) EnterAutoMode() error {
 	if m.IsBS1() {
+		if m.bs1PoweredOff() {
+			return nil
+		}
 		return m.bleManager.EnterRealtimeMode()
 	}
 
@@ -1443,11 +1473,15 @@ func (m *Manager) EnterAutoMode() error {
 // SetManualGear 设置手动挡位
 func (m *Manager) SetManualGear(gear, level string) bool {
 	if m.IsBS1() {
+		if m.bs1PoweredOff() {
+			return false
+		}
 		// BS1 只有4个固定挡位，无子级别
 		if err := m.bleManager.SetManualGear(gear); err != nil {
 			m.logError("BS1 设置挡位失败: %v", err)
 			return false
 		}
+		m.bs1PowerState.Store(int32(bs1PowerOn))
 		return true
 	}
 
@@ -1526,10 +1560,14 @@ func (m *Manager) SetManualGear(gear, level string) bool {
 // SetManualGearRPM 按自定义转速设置手动挡位(HID 通过 0x26 下发指定转速; BS1 回退固定挡位)
 func (m *Manager) SetManualGearRPM(gear, level string, rpm int) bool {
 	if m.IsBS1() {
+		if m.bs1PoweredOff() {
+			return false
+		}
 		if err := m.bleManager.SetManualGear(gear); err != nil {
 			m.logError("BS1 设置挡位失败: %v", err)
 			return false
 		}
+		m.bs1PowerState.Store(int32(bs1PowerOn))
 		return true
 	}
 
@@ -1708,6 +1746,175 @@ func (m *Manager) SetGearLight(enabled bool) bool {
 
 	m.gearLightEnabled = enabled
 	m.hasGearLight = true
+	return true
+}
+
+// bs1PowerStateValue 是只读识别出的 BS1 开/关状态。未知不是默认值：
+// 识别不了时开关禁用，自动控温与重放也不写设备。
+type bs1PowerStateValue int32
+
+const (
+	bs1PowerUnknown bs1PowerStateValue = iota
+	bs1PowerOn
+	bs1PowerOff
+)
+
+// bs1FanDataMaxAge 限定 0xEF 状态帧的新鲜度。超过这个年龄的转速只说明
+// 设备曾经处于那个状态，不能据此决定现在发开机还是关机命令。
+const bs1FanDataMaxAge = 10 * time.Second
+
+func (m *Manager) bs1PoweredOff() bool {
+	return bs1PowerStateValue(m.bs1PowerState.Load()) == bs1PowerOff
+}
+
+// BS1PowerState 返回当前识别状态："unknown" / "on" / "off"。
+func (m *Manager) BS1PowerState() string {
+	switch bs1PowerStateValue(m.bs1PowerState.Load()) {
+	case bs1PowerOn:
+		return "on"
+	case bs1PowerOff:
+		return "off"
+	default:
+		return "unknown"
+	}
+}
+
+// AutomaticControlAllowed 报告自动路径现在能不能写设备。非 BS1 不受影响；
+// BS1 只有只读识别为开机时才允许智能控温、智能灯效与安全兜底下发。
+// 未知或关机时返回 false，监控循环据此整周期跳过，不会每 2 秒重试风暴。
+func (m *Manager) AutomaticControlAllowed() bool {
+	if !m.IsBS1() {
+		return true
+	}
+	return bs1PowerStateValue(m.bs1PowerState.Load()) == bs1PowerOn
+}
+
+// classifyBS1PowerState 只看设备自己上报的当前/目标转速：
+// 目标 >0 是开机（包括刚起转、当前还没跟上）；当前与目标都为 0 是关机
+// （软关机零转或物理长按关机都落在这里）。目标 0 但还在转要看模式位：
+// 挡位模式下 0xEF 目标是会话回显、新会话恒为 0，风扇在转即开机；
+// 实时模式下目标 0 是停转过渡，状态未定，归未知，开关禁用等它停稳。
+func classifyBS1PowerState(fanData *types.FanData) bs1PowerStateValue {
+	if fanData == nil {
+		return bs1PowerUnknown
+	}
+	if fanData.TargetRPM > 0 {
+		return bs1PowerOn
+	}
+	if fanData.CurrentRPM == 0 {
+		return bs1PowerOff
+	}
+	if fanData.CurrentMode&0x01 == 0 {
+		return bs1PowerOn
+	}
+	return bs1PowerUnknown
+}
+
+// noteBS1FanData 用一帧新鲜 0xEF 更新识别状态。物理按键开关机、软开关机
+// 落定都经这里反映到自动门控上，不需要主机再发确认命令。
+func (m *Manager) noteBS1FanData(fanData *types.FanData) {
+	m.bs1PowerState.Store(int32(classifyBS1PowerState(fanData)))
+}
+
+// recognizeBS1PowerState 在发任何开关命令前只读识别设备状态：要求一帧
+// 新鲜 0xEF，且 0x25 工作状态 / 0x45 灯效状态两条只读查询至少一条有应答，
+// 证明设备此刻真的在响应。任一条件不满足都返回未知，调用方不发控制命令。
+// 0x45 应答顺带播种灯效开关缓存，目标灯效已一致时后续 0x46 可整条跳过，
+// 省一次固件闪存擦写。
+func (m *Manager) recognizeBS1PowerState() bs1PowerStateValue {
+	unknown := func(reason string) bs1PowerStateValue {
+		m.bs1PowerState.Store(int32(bs1PowerUnknown))
+		m.logInfo("BS1 开关机：状态识别不了（%s），不发命令", reason)
+		return bs1PowerUnknown
+	}
+	if !m.IsBS1() || !m.bleManager.IsConnected() {
+		return unknown("设备未连接")
+	}
+	fanData, at := m.bleManager.currentFanDataSnapshot()
+	if fanData == nil || at.IsZero() || time.Since(at) > bs1FanDataMaxAge {
+		return unknown("无新鲜状态帧")
+	}
+
+	responded := false
+	if frame, err := m.bleManager.sendBLECommandAndWait(deviceproto.CmdQueryWorkMode, nil, deviceResponseTimeout); err == nil && frame.ChecksumOK && len(frame.Payload) > 0 {
+		responded = true
+	}
+	if frame, err := m.bleManager.sendBLECommandAndWait(deviceproto.CmdRGBStatus, nil, deviceResponseTimeout); err == nil && frame.ChecksumOK && len(frame.Payload) > 0 {
+		responded = true
+		m.NoteRGBEnabledFromDevice(frame.Payload[0] != 0)
+	}
+	if !responded {
+		return unknown("只读查询无应答")
+	}
+
+	// 查询期间可能又来了一帧状态，用最新的一帧判定。
+	if latest, latestAt := m.bleManager.currentFanDataSnapshot(); latest != nil && !latestAt.IsZero() && time.Since(latestAt) <= bs1FanDataMaxAge {
+		fanData = latest
+	}
+	state := classifyBS1PowerState(fanData)
+	m.bs1PowerState.Store(int32(state))
+	m.logInfo("BS1 开关机：只读识别为 %s（当前 %d RPM，目标 %d RPM，模式 0x%02X）",
+		m.BS1PowerState(), fanData.CurrentRPM, fanData.TargetRPM, fanData.CurrentMode)
+	return state
+}
+
+// SetDevicePower BS1 软开关机。仅 BS1 支持；不发真关机命令
+// （0x08 关机档 / 0x05 开机），蓝牙与供电保持不断，避免唤醒时卡 5V。
+// 关机 = 无灯效 + 实时 0 转；开机 = 默认灯效 + 一档（静音 1300）。
+//
+// 先只读识别状态再决定：识别为关才允许开机、识别为开才允许关机，
+// 识别不了或已是目标状态都不发控制命令。灯效开关先行：它失败时风扇
+// 还没动，整步干净回滚到识别状态；风扇步失败同样回滚标志，不会像旧版
+// 那样标志卡在关机、前端又没翻转，每次点击重复发关机。
+func (m *Manager) SetDevicePower(on bool) bool {
+	if !m.IsBS1() {
+		m.logInfo("开关机仅 BS1 支持")
+		return false
+	}
+	state := m.recognizeBS1PowerState()
+	if state == bs1PowerUnknown {
+		return false
+	}
+	if on && state == bs1PowerOn {
+		m.logInfo("BS1 开关机：已识别为开机，不重复发开机命令")
+		return true
+	}
+	if !on && state == bs1PowerOff {
+		m.logInfo("BS1 开关机：已识别为关机，不重复发关机命令")
+		return true
+	}
+
+	if on {
+		// 标志保持关机直到两步都成功：期间自动控温仍被门控，不会插进来。
+		if !m.SetRGBOn() {
+			m.bs1PowerState.Store(int32(bs1PowerOff))
+			m.logError("BS1 开机恢复灯效失败，已回滚为关机状态")
+			return false
+		}
+		if err := m.bleManager.SetManualGear("静音"); err != nil {
+			m.bs1PowerState.Store(int32(bs1PowerOff))
+			m.logError("BS1 开机一档失败: %v，已回滚为关机状态", err)
+			return false
+		}
+		m.bs1PowerState.Store(int32(bs1PowerOn))
+		m.logInfo("BS1 开机：默认灯效 + 一档 1300")
+		return true
+	}
+
+	// 先置关机标志门控自动路径，再下发；任一步失败回滚为开机，
+	// 前端按识别状态仍显示开机，下一次点击重试关机而不是误发开机。
+	m.bs1PowerState.Store(int32(bs1PowerOff))
+	if !m.SetRGBOff() {
+		m.bs1PowerState.Store(int32(bs1PowerOn))
+		m.logError("BS1 关机关灯效失败，已回滚为开机状态")
+		return false
+	}
+	if err := m.bleManager.SetFanSpeed(0); err != nil {
+		m.bs1PowerState.Store(int32(bs1PowerOn))
+		m.logError("BS1 关机零转失败: %v，已回滚为开机状态", err)
+		return false
+	}
+	m.logInfo("BS1 关机：无灯效 + 零转（蓝牙保持连接）")
 	return true
 }
 

@@ -667,6 +667,15 @@ export function SetPowerOnStart(enabled) {
 }
 
 /**
+ * SetDevicePower BS1 蓝牙开机/关机
+ * @param {boolean} on
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function SetDevicePower(on) {
+    return $Call.ByID(1344884612, on);
+}
+
+/**
  * SetSmartStartStop 设置智能启停
  * @param {string} mode
  * @returns {$CancellablePromise<boolean>}
