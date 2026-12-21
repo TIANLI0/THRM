@@ -410,6 +410,7 @@
       "title": "프로젝트 후원",
       "pinned": "고정됨",
       "methods": {
+        "fourthwall": "Fourthwall · PayPal 또는 카드",
         "alipay": "Alipay",
         "wechat": "WeChat"
       }

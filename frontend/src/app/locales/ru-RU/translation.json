@@ -410,6 +410,7 @@
       "title": "Поддержать проект",
       "pinned": "Закреплено",
       "methods": {
+        "fourthwall": "Fourthwall · PayPal или карта",
         "alipay": "Alipay",
         "wechat": "WeChat"
       }

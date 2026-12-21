@@ -410,6 +410,7 @@
       "title": "プロジェクトを支援",
       "pinned": "固定済み",
       "methods": {
+        "fourthwall": "Fourthwall · PayPal またはカード",
         "alipay": "Alipay",
         "wechat": "WeChat"
       }

@@ -10,6 +10,7 @@ export const BRAND = {
   description: '面向飞智笔记本压风散热器系列设备的第三方驱动与控制工具',
   websiteUrl: WEBSITE_URL,
   repositoryUrl: 'https://github.com/TIANLI0/THRM',
+  sponsorUrl: 'https://tianli-shop.fourthwall.com/',
   /** 手动下载 / 查看更新日志时打开的页面（官网更新日志，带各版本安装包） */
   latestReleaseUrl: `${WEBSITE_URL}/changelog/`,
   /** 以下地址按顺序尝试，前一个失败（超时、非 2xx）再用下一个 */

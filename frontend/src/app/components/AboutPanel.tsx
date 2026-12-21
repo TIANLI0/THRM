@@ -574,7 +574,10 @@ export default function AboutPanel() {
       if (!(target instanceof Node)) {
         return;
       }
-      if (!sponsorRef.current?.contains(target)) {
+      if (
+        !sponsorRef.current?.contains(target) &&
+        !sponsorPopupRef.current?.contains(target)
+      ) {
         setIsSponsorPinned(false);
       }
     };
@@ -1657,6 +1660,16 @@ export default function AboutPanel() {
                 <Badge variant="info">{t('aboutPanel.sponsor.pinned')}</Badge>
               )}
             </div>
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="mb-3 w-full"
+              onClick={() => openUrl(BRAND.sponsorUrl)}
+              icon={<ExternalLink className="h-4 w-4" />}
+            >
+              {t('aboutPanel.sponsor.methods.fourthwall')}
+            </Button>
 
             <div className="grid gap-3 sm:grid-cols-2">
               {supportMethods.map((item) => (

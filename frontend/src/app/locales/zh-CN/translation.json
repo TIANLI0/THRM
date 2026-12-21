@@ -410,6 +410,7 @@
       "title": "赞助支持",
       "pinned": "已固定",
       "methods": {
+        "fourthwall": "Fourthwall · PayPal 或银行卡",
         "alipay": "支付宝",
         "wechat": "微信"
       }
