@@ -139,7 +139,7 @@ const NATIVE = [
   },
   {
     name: 'Newtonsoft.Json',
-    version: '13.0.3',
+    version: '13.0.4',
     license: 'MIT',
     url: 'https://github.com/JamesNK/Newtonsoft.Json',
     group: 'backend',

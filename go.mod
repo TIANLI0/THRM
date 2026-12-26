@@ -10,9 +10,9 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/sstallion/go-hid v0.15.0
-	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261205
+	github.com/wailsapp/wails/v3 v3.2.0
 	go.uber.org/zap v1.28.0
-	golang.design/x/hotkey v0.6.4
+	golang.design/x/hotkey v0.6.6
 	golang.org/x/sys v0.51.0
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	tinygo.org/x/bluetooth v0.17.0
@@ -20,7 +20,7 @@ require (
 
 require (
 	git.sr.ht/~jackmordaunt/go-toast v1.1.2 // indirect
-	github.com/coder/websocket v1.8.16 // indirect
+	github.com/coder/websocket v1.8.17 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/esiqveland/notify v0.14.0 // indirect
 	github.com/lufia/plan9stats v0.0.0-20261101121723-be84dd9509a0 // indirect
@@ -39,7 +39,7 @@ require (
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	golang.org/x/exp v0.0.0-20261211212107-2c960c75c82f // indirect
+	golang.org/x/exp v0.0.0-20261221221335-b60be12c2001 // indirect
 	golang.org/x/term v0.49.0 // indirect
 	tinygo.org/x/espradio v0.6.0 // indirect
 )

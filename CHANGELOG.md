@@ -4,9 +4,17 @@
 
 ## [Unreleased]
 
-### 赞助
+### 修复与改进
 
+- 修复 Windows 下部分笔记本显卡功耗超过 250 W 后，实时读数消失、历史曲线掉到零的问题。255～260 W 的持续负载现在会正常记录，独显唤醒时误报的 593 W 仍会被过滤。[#70](https://github.com/TIANLI0/THRM/issues/70)
 - 在「关于」的赞助弹窗中，可以通过 Fourthwall 使用 PayPal 或银行卡赞助开发者。支付宝和微信收款码继续保留。
+- 桌面框架和前端运行时同步升级至 Wails 3.2.0 正式版，并更新温度采集、快捷键和界面相关依赖。
+
+### Fixes and improvements
+
+- Fixed missing live readings and gaps in power history when some laptop GPUs drew over 250 W on Windows. THRM now records sustained 255–260 W loads while still filtering spurious 593 W readings on wake. [#70](https://github.com/TIANLI0/THRM/issues/70)
+- The About panel now supports sponsorships through Fourthwall using PayPal or a bank card. Alipay and WeChat Pay QR codes remain available.
+- Updated the desktop framework and frontend runtime to Wails 3.2.0 stable, along with dependencies for sensor monitoring, hotkeys and the UI.
 
 ## [3.11.0] - 2026-12-19
 

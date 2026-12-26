@@ -11,8 +11,8 @@
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@fontsource-variable/manrope": "^5.3.2",
     "clsx": "^2.1.1",
-    "lucide-react": "^1.91.0",
-    "next": "^16.5.1",
+    "lucide-react": "^1.96.0",
+    "next": "^16.5.3",
     "next-themes": "^0.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -21,13 +21,13 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "overrides": {
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0"
   }
 }

@@ -2,16 +2,16 @@
 
 ## 概述
 
-由于Go语言无法直接调用C#库，我们创建了一个C#桥接程序 `TempBridge.exe`。默认构建链会先同步 https://github.com/LibreHardwareMonitor/LibreHardwareMonitor 的最新 `master` 提交，再用仓库里的 `LibreHardwareMonitorLib` 源码构建 TempBridge。
+THRM 使用 C# 桥接程序 `THRM TempBridge.exe` 读取硬件传感器。默认构建使用 [THRM 的 LibreHardwareMonitor 分支](https://github.com/TIANLI0/LibreHardwareMonitor)，具体提交由 `build_bridge.bat` 中的 `LHM_COMMIT` 固定。
 
-如果本地没有上游源码目录，`TempBridge.csproj` 仍然保留 `LibreHardwareMonitorLib 0.9.6` 的 NuGet 兜底引用；但 `build_bridge.bat` 默认不会走这个兜底，而是先同步 GitHub 最新 commit。
+单独编译 `TempBridge.csproj` 时，如果本地没有源码目录，项目会回退到 NuGet 的 `LibreHardwareMonitorLib 0.9.6`。发布构建使用固定提交的源码。
 
 ## 构建说明
 
 ### 前提条件
 
 - 安装 [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- 安装 Git（`build_bridge.bat` 会自动同步 LibreHardwareMonitor 最新提交）
+- 安装 Git（`build_bridge.bat` 会自动获取 LibreHardwareMonitor 的指定提交）
 - 可访问 GitHub 和 NuGet 源
 
 ### Windows 构建
@@ -23,10 +23,12 @@ build_bridge.bat
 
 脚本行为：
 
-1. 将上游仓库同步到 `temp/LibreHardwareMonitor`
-2. 读取该仓库当前 HEAD commit
+1. 将指定提交检出到 `temp/LibreHardwareMonitor`
+2. 核对该仓库的 HEAD 是否与指定提交一致
 3. 通过 `LibreHardwareMonitorLib.csproj` 源码引用构建 `TempBridge`
 4. 下载 `PawnIO_setup.exe`
+
+构建后可在 Windows PowerShell 运行 `./scripts/test_bridge_power.ps1`，检查高负载读数和唤醒异常值过滤。该测试只加载程序集，无需连接显卡或启动硬件监测。
 
 ### Linux/Mac 构建（交叉编译）
 

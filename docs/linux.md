@@ -413,14 +413,14 @@ beeep 在 Linux 上通过 D-Bus 通知工作，**直接可用**。
 ```
 require (
     github.com/sstallion/go-hid v0.15.0
-    tinygo.org/x/bluetooth v0.15.0
+    tinygo.org/x/bluetooth v0.17.0
     fyne.io/systray v1.12.2
-    golang.design/x/hotkey v0.6.1
-    github.com/shirou/gopsutil/v4 v4.26.5
+    golang.design/x/hotkey v0.6.6
+    github.com/shirou/gopsutil/v4 v4.26.11
     go.uber.org/zap v1.28.0
     gopkg.in/natefinch/lumberjack.v2 v2.2.1
-    github.com/gen2brain/beeep v0.11.2
-    github.com/wailsapp/wails/v3 v3.2.0-nightly.20261205
+    github.com/gen2brain/beeep v0.12.0
+    github.com/wailsapp/wails/v3 v3.2.0
 )
 ```
 
