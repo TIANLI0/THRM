@@ -335,6 +335,10 @@ jobs:
         shell: cmd
         run: build_bridge.bat
 
+      - name: Test TempBridge power readings
+        shell: powershell
+        run: .\scripts\test_bridge_power.ps1
+
       - name: Build THRM
         shell: cmd
         env:

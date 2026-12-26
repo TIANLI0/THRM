@@ -89,6 +89,18 @@ namespace THRM.TempBridge
             Key = string.Empty;
             Name = string.Empty;
         }
+
+        // 为 #70 报告的 255～260 W 持续负载留出余量，同时过滤移动显卡
+        // 唤醒时 NVML 误报的 593 W（#41）。桌面显卡可正常超过 500 W。
+        public static double NormalizeWatts(double watts, string gpuModel)
+        {
+            const double maxLaptopGpuWatts = 500;
+            const double maxWatts = 2000;
+            bool laptopGpu = gpuModel != null &&
+                gpuModel.IndexOf("Laptop", StringComparison.OrdinalIgnoreCase) >= 0;
+            double limit = laptopGpu ? maxLaptopGpuWatts : maxWatts;
+            return watts > 0 && watts <= limit ? Math.Round(watts, 1) : 0;
+        }
     }
 
     public class TemperatureGpuDevice
@@ -1254,7 +1266,7 @@ namespace THRM.TempBridge
                             if (!powerState.ShouldSkip(hardware))
                             {
                                 CollectTemperatureSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, sensors);
-                                CollectPowerSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, powerSensors, MaxPlausibleGpuPowerWatts(hardware.Name));
+                                CollectPowerSensors(hardware, "gpu", hardware.Name ?? string.Empty, string.Empty, powerSensors, hardware.Name);
                             }
                             gpuCandidates.Add(new GpuCandidate
                             {
@@ -1583,39 +1595,17 @@ namespace THRM.TempBridge
             }
         }
 
-        // 读数上限只用来剔除物理上不可能的值，不是功耗墙。
-        const double MaxPlausiblePowerWatts = 2000;
-        // 笔记本独显的整卡功耗（含 Dynamic Boost）目前不超过 200 W，留出余量。
-        // 桌面卡（5090 可到 600 W）不能套用这个上限。
-        const double MaxPlausibleLaptopGpuPowerWatts = 250;
-
-        // MaxPlausibleGpuPowerWatts 返回该 GPU 读数的可信上限。
-        //
-        // 混合输出的笔记本上，独显刚从 D3cold 唤醒时 NVML 的 nvmlDeviceGetPowerUsage
-        // 会返回垃圾值，例如 RTX 4080 Laptop 报出 593 W（issue #41）。NVIDIA 移动版
-        // 的型号名一律带 "Laptop"，凭它就能认出这类读数；剔除后界面显示 "--"，
-        // 而不是一个离谱的数字，也不会污染历史曲线与散热收益统计。
-        static double MaxPlausibleGpuPowerWatts(string gpuName)
-        {
-            if (!string.IsNullOrEmpty(gpuName) &&
-                gpuName.IndexOf("Laptop", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return MaxPlausibleLaptopGpuPowerWatts;
-            }
-            return MaxPlausiblePowerWatts;
-        }
-
-        static void CollectPowerSensors(IHardware hardware, string devicePrefix, string keyPath, string displayPath, System.Collections.Generic.List<PowerSensor> sensors, double maxWatts = MaxPlausiblePowerWatts)
+        static void CollectPowerSensors(IHardware hardware, string devicePrefix, string keyPath, string displayPath, System.Collections.Generic.List<PowerSensor> sensors, string gpuModel = null)
         {
             foreach (ISensor sensor in hardware.Sensors)
             {
-                if (sensor.SensorType != SensorType.Power || !sensor.Value.HasValue)
+                if (sensor.SensorType != SensorType.Power || !(sensor.Value is float rawWatts))
                 {
                     continue;
                 }
 
-                double watts = Math.Round(sensor.Value.Value, 1);
-                if (watts <= 0 || watts > maxWatts)
+                double watts = PowerSensor.NormalizeWatts(rawWatts, gpuModel);
+                if (watts == 0)
                 {
                     continue;
                 }
@@ -1637,7 +1627,7 @@ namespace THRM.TempBridge
                 string subDisplayPath = string.IsNullOrEmpty(displayPath)
                     ? (subHardware.Name ?? string.Empty)
                     : displayPath + " / " + (subHardware.Name ?? string.Empty);
-                CollectPowerSensors(subHardware, devicePrefix, subKeyPath, subDisplayPath, sensors, maxWatts);
+                CollectPowerSensors(subHardware, devicePrefix, subKeyPath, subDisplayPath, sensors, gpuModel);
             }
         }
 

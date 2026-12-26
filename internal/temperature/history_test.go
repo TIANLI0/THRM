@@ -110,7 +110,8 @@ func TestHistoryRecorderPersistsBinarySnapshot(t *testing.T) {
 	recorder := newTestHistoryRecorder(t, filePath, 8, 5*time.Second)
 	enableRecorderForTest(t, recorder)
 	_, _ = recorder.Add(types.TemperatureData{CPUTemp: 60, GPUTemp: 54, UpdateTime: 1_717_000_000}, &types.FanData{CurrentRPM: 1500})
-	_, _ = recorder.Add(types.TemperatureData{CPUTemp: 62, GPUTemp: 55, CPUPower: 47.4, GPUPower: 102.6, UpdateTime: 1_717_000_005}, &types.FanData{CurrentRPM: 1550})
+	// Keep the sample above 250 W to exercise #70 through the on-disk format.
+	_, _ = recorder.Add(types.TemperatureData{CPUTemp: 62, GPUTemp: 55, CPUPower: 47.4, GPUPower: 258.6, UpdateTime: 1_717_000_005}, &types.FanData{CurrentRPM: 1550})
 	if err := recorder.Flush(); err != nil {
 		t.Fatalf("flush binary history: %v", err)
 	}
@@ -131,8 +132,8 @@ func TestHistoryRecorderPersistsBinarySnapshot(t *testing.T) {
 	if snapshot.Points[1].FanRPM != 1550 {
 		t.Fatalf("expected fan rpm 1550, got %d", snapshot.Points[1].FanRPM)
 	}
-	if snapshot.Points[1].CPUPower != 47.4 || snapshot.Points[1].GPUPower != 102.6 {
-		t.Fatalf("expected persisted powers 47.4/102.6 W, got %.1f/%.1f W", snapshot.Points[1].CPUPower, snapshot.Points[1].GPUPower)
+	if snapshot.Points[1].CPUPower != 47.4 || snapshot.Points[1].GPUPower != 258.6 {
+		t.Fatalf("expected persisted powers 47.4/258.6 W, got %.1f/%.1f W", snapshot.Points[1].CPUPower, snapshot.Points[1].GPUPower)
 	}
 }
 
