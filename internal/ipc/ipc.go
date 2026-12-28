@@ -92,6 +92,7 @@ const (
 	ReqSetCustomSpeed      RequestType = "SetCustomSpeed"
 	ReqSetGearLight        RequestType = "SetGearLight"
 	ReqSetPowerOnStart     RequestType = "SetPowerOnStart"
+	ReqSetDevicePower      RequestType = "SetDevicePower"
 	ReqSetSmartStartStop   RequestType = "SetSmartStartStop"
 	ReqSetBrightness       RequestType = "SetBrightness"
 	ReqSetLightStrip       RequestType = "SetLightStrip"

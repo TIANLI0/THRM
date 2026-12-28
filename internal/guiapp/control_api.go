@@ -74,6 +74,17 @@ func (a *App) SetPowerOnStart(enabled bool) bool {
 	return success
 }
 
+// SetDevicePower BS1 蓝牙开机/关机
+func (a *App) SetDevicePower(on bool) bool {
+	resp, err := a.sendRequest(ipc.ReqSetDevicePower, ipc.SetBoolParams{Enabled: on})
+	if err != nil {
+		return false
+	}
+	var success bool
+	json.Unmarshal(resp.Data, &success)
+	return success
+}
+
 // SetSmartStartStop 设置智能启停
 func (a *App) SetSmartStartStop(mode string) bool {
 	resp, err := a.sendRequest(ipc.ReqSetSmartStartStop, ipc.SetStringParams{Value: mode})

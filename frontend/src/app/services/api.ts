@@ -207,6 +207,11 @@ class ApiService {
     return await App.SetPowerOnStart(enabled);
   }
 
+  // BS1 蓝牙开机/关机
+  async setDevicePower(on: boolean): Promise<boolean> {
+    return await App.SetDevicePower(on);
+  }
+
   async setSmartStartStop(mode: string): Promise<boolean> {
     return await App.SetSmartStartStop(mode);
   }
