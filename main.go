@@ -6,6 +6,7 @@ import (
 
 	"github.com/TIANLI0/THRM/internal/appmeta"
 	"github.com/TIANLI0/THRM/internal/guiapp"
+	"github.com/TIANLI0/THRM/internal/webkitenv"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -24,16 +25,10 @@ func main() {
 		println("警告：无法启动核心服务，GUI 将以有限功能模式运行")
 	}
 
-	// WebKitGTK can hit NVIDIA's Wayland explicit-sync path without setting an
-	// acquire point. Scope the workaround to machines actually using NVIDIA and
-	// apply it after starting the non-GPU core service.
-	if os.Getenv("WAYLAND_DISPLAY") != "" {
-		if _, err := os.Stat("/sys/module/nvidia"); err == nil {
-			if _, configured := os.LookupEnv("__NV_DISABLE_EXPLICIT_SYNC"); !configured {
-				_ = os.Setenv("__NV_DISABLE_EXPLICIT_SYNC", "1")
-			}
-		}
-	}
+	// WebKitGTK on older GTK4 / WebKitGTK stacks can hit NVIDIA's Wayland
+	// explicit-sync path without setting an acquire point. Apply the workaround
+	// only when needed and after starting the non-GPU core service.
+	webkitenv.ApplyExplicitSyncWorkaround()
 
 	gui := guiapp.New(newThemeManager())
 
