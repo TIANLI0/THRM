@@ -775,7 +775,7 @@ export default function AppShell({
       <section className="glacier-content relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {!isWindowsChrome && (
           <header
-            className="shrink-0 border-b border-border/65 bg-background/92 px-4 pb-3 pt-3 backdrop-blur-xl sm:px-5 lg:px-6"
+            className="shrink-0 border-b border-border/65 bg-background px-4 pb-3 pt-3 sm:px-5 lg:px-6"
             style={DRAG_STYLE}
           >
             <div className="mx-auto flex min-h-9 max-w-[1120px] min-[1536px]:max-w-[1280px] min-[1800px]:max-w-[1440px] min-[2400px]:max-w-[1560px] items-center justify-start gap-3" style={NO_DRAG_STYLE}>

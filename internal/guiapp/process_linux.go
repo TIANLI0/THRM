@@ -6,13 +6,17 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/TIANLI0/THRM/internal/webkitenv"
 )
 
 func configureCoreCommand(cmd *exec.Cmd) {
-	// This WebKitGTK workaround belongs to the GUI and must not leak into core
+	// These WebKitGTK workarounds belong to the GUI and must not leak into core
 	// or processes launched by core after a restart.
+	explicitSyncPrefix := webkitenv.EnvDisableExplicitSync + "="
+	dmabufPrefix := webkitenv.EnvDisableDMABufRenderer + "="
 	for _, variable := range os.Environ() {
-		if !strings.HasPrefix(variable, "__NV_DISABLE_EXPLICIT_SYNC=") {
+		if !strings.HasPrefix(variable, explicitSyncPrefix) && !strings.HasPrefix(variable, dmabufPrefix) {
 			cmd.Env = append(cmd.Env, variable)
 		}
 	}
